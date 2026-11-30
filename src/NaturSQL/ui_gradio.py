@@ -158,6 +158,11 @@ function() {
     if (!window.__natursqlConvHandlers) {
         window.__natursqlConvHandlers = true;
         document.addEventListener('click', (e) => {
+            const recent = e.target.closest('.profile-recent-item');
+            if (recent) {
+                sendConvAction({action: 'select', cid: Number(recent.dataset.cid), open: true});
+                return;
+            }
             const item = e.target.closest('.conv-item');
             if (!item) { closeMenus(null); return; }
             const actionBtn = e.target.closest('[data-conv-action]');
@@ -287,191 +292,236 @@ html, body {
     max-width: 480px !important;
     border: 1px solid #e5e7eb !important;
 }
+/* ===================== Page profil : deux colonnes ===================== */
+#profile-page {
+    width: 100%;
+    max-width: 760px;
+    margin: 1.5rem auto 2.5rem auto !important;
+    padding: 0 1rem !important;
+    box-sizing: border-box;
+    gap: 16px !important;
+}
+.profile-topbar {
+    justify-content: space-between !important;
+    align-items: center !important;
+    gap: 10px !important;
+}
+.profile-topbar button {
+    flex: 0 0 auto !important;
+    width: auto !important;
+    min-width: 0 !important;
+}
+/* Zone de message du profil : n'occupe aucune place tant qu'elle est vide */
+.profile-status:not(:has(.status-msg)) {
+    display: none !important;
+}
+.profile-main {
+    gap: 16px !important;
+}
+.profile-panel {
+    background: #ffffff !important;
+    border: 1px solid #e5e7eb !important;
+    border-radius: 12px !important;
+    padding: 20px 22px !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
+    gap: 10px !important;
+}
+/* En-tête du profil : pas de carte, juste l'identité et les chiffres */
+.profile-hero,
+.profile-hero > .html-container {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+}
+/* Champs du formulaire : pas de groupe gris bordé à l'intérieur de la carte */
+.profile-panel .form {
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    gap: 12px !important;
+}
+.profile-panel .form > .block,
+.profile-panel .html-container,
+.danger-zone .html-container {
+    padding: 0 !important;
+}
+.profile-section-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #111827;
+    margin: 0 0 2px 0;
+}
+.profile-section-desc {
+    font-size: 13px;
+    color: #6b7280;
+    margin: 0;
+    line-height: 1.45;
+}
+.profile-actions-row {
+    justify-content: flex-end !important;
+    gap: 10px !important;
+    flex-wrap: wrap !important;
+}
+.profile-actions-row button {
+    flex: 0 0 auto !important;
+    width: auto !important;
+    min-width: 0 !important;
+    padding: 0 18px !important;
+}
 .profile-header {
     display: flex;
     flex-direction: column;
+    gap: 16px;
+    width: 100%;
+    padding: 4px 2px 8px 2px;
+}
+.profile-ident {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+.profile-initials {
+    flex: 0 0 auto;
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    display: flex;
     align-items: center;
     justify-content: center;
-    text-align: center;
-    margin-bottom: 0.85rem;
-    width: 100%;
+    color: #ffffff;
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    user-select: none;
 }
 .profile-name {
-    font-size: 22px;
+    font-size: 24px;
     font-weight: 700;
     color: #111827;
-    margin: 0 0 3px 0;
-    line-height: 1.25;
-    text-align: center;
+    margin: 0 0 6px 0;
+    line-height: 1.2;
+    word-break: break-word;
 }
 .profile-id {
     font-size: 13px;
-    font-weight: 500;
-    color: #374151;
-    background: #f3f4f6;
-    padding: 2px 12px;
-    border-radius: 9999px;
-    margin: 2px 0 5px 0;
-    display: inline-block;
-    text-align: center;
+    color: #6b7280;
+    word-break: break-all;
 }
 .profile-role {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
     font-size: 13px;
-    font-weight: 500;
     color: #6b7280;
-    margin: 0;
-    text-align: center;
-}
-.profile-badge {
-    display: inline-flex !important;
-    align-items: center !important;
-    gap: 5px !important;
-    padding: 3px 12px !important;
-    border-radius: 9999px !important;
-    font-size: 12px !important;
-    font-weight: 600 !important;
-    letter-spacing: 0.02em !important;
-    margin: 4px 0 6px 0 !important;
-    border-width: 1px !important;
-    border-style: solid !important;
-}
-.badge-prof {
-    background-color: #eff6ff !important;
-    border-color: #bfdbfe !important;
-    color: #1d4ed8 !important;
-}
-.badge-secretaire {
-    background-color: #ecfdf5 !important;
-    border-color: #a7f3d0 !important;
-    color: #047857 !important;
-}
-.badge-admin {
-    background-color: #fef2f2 !important;
-    border-color: #fecaca !important;
-    color: #b91c1c !important;
-}
-.profile-rgpd-badge {
-    display: inline-flex !important;
-    align-items: center !important;
-    gap: 4px !important;
-    font-size: 11px !important;
-    color: #4b5563 !important;
-    background: #f3f4f6 !important;
-    border: 1px solid #e5e7eb !important;
-    border-radius: 9999px !important;
-    padding: 2px 10px !important;
-    margin-top: 4px !important;
 }
 .profile-stats-grid {
     display: grid !important;
     grid-template-columns: repeat(3, 1fr) !important;
-    gap: 8px !important;
-    background: #f9fafb !important;
-    border: 1px solid #e5e7eb !important;
-    border-radius: 8px !important;
-    padding: 12px 6px !important;
-    margin: 0.85rem 0 !important;
-    text-align: center !important;
+    border-top: 1px solid #e5e7eb !important;
+    border-bottom: 1px solid #e5e7eb !important;
+    padding: 12px 0 !important;
     width: 100% !important;
-    box-sizing: border-box !important;
 }
 .profile-stat-box {
     display: flex !important;
     flex-direction: column !important;
-    align-items: center !important;
-    justify-content: center !important;
+    align-items: flex-start !important;
+    padding: 0 12px !important;
+}
+.profile-stat-box + .profile-stat-box {
+    border-left: 1px solid #e5e7eb !important;
 }
 .profile-stat-value {
-    font-size: 15px !important;
+    font-size: 18px !important;
     font-weight: 700 !important;
     color: #111827 !important;
     line-height: 1.2 !important;
 }
 .profile-stat-label {
-    font-size: 11px !important;
+    font-size: 12px !important;
     color: #6b7280 !important;
-    margin-top: 3px !important;
+    margin-top: 2px !important;
+}
+@media (max-width: 560px) {
+    .profile-stats-grid { grid-template-columns: 1fr !important; gap: 10px !important; }
+    .profile-stat-box + .profile-stat-box { border-left: none !important; }
+}
+/* Activité récente */
+.profile-recent-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.profile-recent-list .profile-recent-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    margin: 0 !important;
+    padding: 10px 12px !important;
+    border: 1px solid #eef0f3;
+    border-radius: 8px;
+    background: #ffffff;
+    color: #111827;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+}
+.profile-recent-list .profile-recent-item:hover,
+.profile-recent-list .profile-recent-item:focus-visible { background: #f3f4f6; }
+.profile-recent-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.profile-recent-date {
+    flex: 0 0 auto;
+    margin-left: 12px;
+    color: #6b7280;
+    font-size: 12px;
+}
+.profile-recent-empty {
+    font-size: 13px;
+    color: #9ca3af;
+}
+/* Sécurité, données, zone de danger */
+.profile-accordion {
+    border: 1px solid #e5e7eb !important;
+    border-radius: 8px !important;
+    background: #fafafa !important;
+    padding: 0.5rem 0.75rem !important;
 }
 .danger-zone {
-    margin-top: 1.5rem !important;
-    padding: 1rem !important;
+    padding: 18px 22px !important;
     border: 1px solid #fecaca !important;
     background-color: #fef2f2 !important;
-    border-radius: 8px !important;
-    text-align: left !important;
-    width: 100% !important;
-    box-sizing: border-box !important;
+    border-radius: 12px !important;
+    gap: 8px !important;
 }
 .danger-zone-title {
-    font-size: 14px !important;
+    font-size: 15px !important;
     font-weight: 700 !important;
     color: #991b1b !important;
     margin-bottom: 4px !important;
 }
 .danger-zone-desc {
-    font-size: 12px !important;
+    font-size: 13px !important;
     color: #7f1d1d !important;
-    margin-bottom: 12px !important;
-    line-height: 1.4 !important;
+    line-height: 1.45 !important;
+}
+.danger-zone button {
+    align-self: flex-start !important;
+    width: auto !important;
 }
 .delete-confirm-box {
-    margin-top: 0.75rem !important;
     padding: 0.85rem !important;
     background: #ffffff !important;
     border: 1px solid #fca5a5 !important;
-    border-radius: 6px !important;
-}
-.profile-accordion {
-    border: 1px solid #e5e7eb !important;
     border-radius: 8px !important;
-    margin: 0.75rem 0 !important;
-    background: #fafafa !important;
-    padding: 0.5rem 0.75rem !important;
-}
-.profile-btn-row {
-    display: flex !important;
-    flex-direction: row !important;
-    justify-content: center !important;
-    align-items: center !important;
-    gap: 12px !important;
-    width: 100% !important;
-    margin-top: 1rem !important;
-}
-.profile-btn-row button {
-    flex: 1 1 0 !important;
-    max-width: 190px !important;
-}
-.profile-back-row {
-    display: flex !important;
-    justify-content: center !important;
-    align-items: center !important;
-    width: 100% !important;
-    margin-top: 0.5rem !important;
-}
-.profile-back-row button {
-    background: none !important;
-    border: none !important;
-    box-shadow: none !important;
-    color: #6b7280 !important;
-    text-decoration: underline !important;
-    font-size: 13px !important;
-    cursor: pointer !important;
-    padding: 4px 8px !important;
-    min-width: 0 !important;
-}
-.profile-back-row button:hover {
-    color: #111827 !important;
-}
-.profile-edit-actions {
-    display: flex !important;
-    flex-direction: row !important;
-    justify-content: center !important;
-    gap: 10px !important;
-    margin-top: 0.75rem !important;
-}
-.profile-edit-actions button {
-    flex: 1 1 0 !important;
-    max-width: 160px !important;
 }
 .doc-card {
     background: white;
@@ -1093,12 +1143,6 @@ _FRENCH_MONTHS = {
     7: "juil.", 8: "août", 9: "sept.", 10: "oct.", 11: "nov.", 12: "déc."
 }
 
-ROLE_CONFIGS = {
-    "PROF": {"label": "Enseignant", "class": "badge-prof", "icon": "🎓"},
-    "SECRETAIRE": {"label": "Secrétaire", "class": "badge-secretaire", "icon": "📋"},
-    "ADMIN": {"label": "Administrateur", "class": "badge-admin", "icon": "🛡️"},
-}
-
 def _header_user_html(user: Optional[User]) -> str:
     if not user:
         return ""
@@ -1126,11 +1170,6 @@ def _profile_card_html(user, stats=None) -> str:
 
     escaped_full_name = html.escape(full_name)
     escaped_id = html.escape(identifiant)
-    # Role badge
-    raw_role = getattr(user, "role", "PROF") or "PROF"
-    role_key = str(raw_role).upper()
-    role_cfg = ROLE_CONFIGS.get(role_key, ROLE_CONFIGS["PROF"])
-    badge_html = f'<div class="profile-badge {role_cfg["class"]}">{role_cfg["icon"]} {role_cfg["label"]}</div>'
 
     # Activity stats
     if stats is None:
@@ -1181,32 +1220,70 @@ def _profile_card_html(user, stats=None) -> str:
         '    </div>'
     )
 
-    # RGPD consent date
-    rgpd_at = getattr(user, "rgpd_accepted_at", None)
-    if rgpd_at:
-        if isinstance(rgpd_at, str):
-            try:
-                rgpd_at = datetime.fromisoformat(rgpd_at)
-            except Exception:
-                pass
-        rgpd_str = rgpd_at.strftime("%d/%m/%Y") if hasattr(rgpd_at, "strftime") else str(rgpd_at)
-        rgpd_badge = f'<div class="profile-rgpd-badge">🛡️ Consentement RGPD : {rgpd_str}</div>'
-    else:
-        rgpd_badge = '<div class="profile-rgpd-badge">🛡️ Consentement RGPD : Actif</div>'
-
+    initials = html.escape(_profile_initials(prenom, nom))
+    avatar_color = _avatar_color(identifiant)
     return (
         '<div class="profile-header">\n'
-        f'    <div class="profile-name">{escaped_full_name}</div>\n'
-        f'    <div class="profile-id">{escaped_id}</div>\n'
-        '    <div class="profile-role">\n'
-        f'        {badge_html}\n'
-        f'        {rgpd_badge}\n'
+        '  <div class="profile-ident">\n'
+        f'    <div class="profile-initials" style="background:{avatar_color}" aria-hidden="true">{initials}</div>\n'
+        '    <div>\n'
+        f'      <div class="profile-name">{escaped_full_name}</div>\n'
+        f'      <div class="profile-role"><span class="profile-id">{escaped_id}</span></div>\n'
         '    </div>\n'
+        '  </div>\n'
         f'{stats_html}\n'
         '</div>'
     )
 
 _profile_card_md = _profile_card_html
+
+# Couleurs de l'avatar aux initiales (texte blanc lisible sur chacune).
+_AVATAR_COLORS = ("#2563eb", "#7c3aed", "#db2777", "#dc2626", "#c2410c", "#047857", "#0e7490", "#4f46e5")
+
+
+def _profile_initials(prenom: str, nom: str) -> str:
+    """Initiales du prénom et du nom (« Raph Deroo » -> « RD »)."""
+    def first(text: str) -> str:
+        return next((c for c in (text or "") if c.isalnum()), "")
+    return (first(prenom) + first(nom)).upper() or "?"
+
+
+def _avatar_color(seed: str) -> str:
+    """Couleur stable déduite de l'identifiant (aucune image, rien n'est stocké)."""
+    return _AVATAR_COLORS[sum(ord(c) for c in (seed or "")) % len(_AVATAR_COLORS)]
+
+
+def _profile_section_head(title: str, description: str) -> str:
+    return (
+        f'<div class="profile-section-title">{html.escape(title)}</div>'
+        f'<p class="profile-section-desc">{html.escape(description)}</p>'
+    )
+
+
+def _profile_recent_html(conversations, limit: int = 5) -> str:
+    """Les dernières discussions, cliquables pour les rouvrir dans le chat."""
+    if not conversations:
+        return (
+            '<div class="profile-recent-empty">Aucune discussion pour le moment : '
+            "posez une première question depuis l'accueil.</div>"
+        )
+    current_year = datetime.now().year
+    items = []
+    for conv in conversations[:limit]:
+        title = html.escape(conv.title or "Sans titre", quote=True)
+        created = conv.created_at
+        if isinstance(created, datetime):
+            date_txt = f"{created.day} {_FRENCH_MONTHS.get(created.month, '')}"
+            if created.year != current_year:
+                date_txt += f" {created.year}"
+        else:
+            date_txt = ""
+        items.append(
+            f'<button type="button" class="profile-recent-item" data-cid="{int(conv.id)}" title="{title}">'
+            f'<span class="profile-recent-title">{title}</span>'
+            f'<span class="profile-recent-date">{html.escape(date_txt)}</span></button>'
+        )
+    return '<div class="profile-recent-list">' + "".join(items) + "</div>"
 
 
 def create_results_csv(results: list[dict]) -> str | None:
@@ -1569,52 +1646,73 @@ def build_app():
                     with gr.Row(elem_classes=["auth-links"]):
                         go_to_signin = gr.Button("Se connecter")
 
-            # --- Page de Profil ---
-            with gr.Column(visible=False, elem_classes=["profile-card"]) as profile_page:
+            # --- Page de Profil : une seule colonne ---
+            with gr.Column(visible=False, elem_id="profile-page") as profile_page:
+                with gr.Row(elem_classes=["profile-topbar"]):
+                    btn_back_to_conv = gr.Button("← Retour aux conversations", variant="secondary", size="sm")
+                    disconnect_button = gr.Button("Se déconnecter", variant="stop", size="sm")
                 profile_info = gr.HTML(
-                    value='<div class="profile-header"><div class="profile-role">Chargement du profil...</div></div>'
+                    value='<div class="profile-header"><div class="profile-role">Chargement du profil...</div></div>',
+                    elem_classes=["profile-hero"],
                 )
-                profile_status = gr.HTML()
+                with gr.Column(elem_classes=["profile-main"]):
+                        profile_status = gr.HTML(elem_classes=["profile-status"])
 
-                with gr.Accordion("Modifier mes informations", open=True, visible=False, elem_classes=["profile-accordion"]) as profile_edit_form:
-                    with gr.Row():
-                        edit_first_name = gr.Textbox(label="Prénom *", placeholder="Jean", lines=1, max_lines=1, scale=1)
-                        edit_last_name = gr.Textbox(label="Nom *", placeholder="Dupont", lines=1, max_lines=1, scale=1)
-                    with gr.Row(elem_classes=["profile-edit-actions"]):
-                        save_profile_button = gr.Button("Enregistrer", variant="primary", scale=1)
-                        cancel_profile_button = gr.Button("Annuler", variant="secondary", scale=1)
+                        with gr.Column(elem_classes=["profile-panel"]):
+                            gr.HTML(_profile_section_head(
+                                "Informations personnelles",
+                                "Votre prénom et votre nom servent aussi d'identifiants de connexion.",
+                            ))
+                            with gr.Row():
+                                edit_first_name = gr.Textbox(label="Prénom *", placeholder="Jean", lines=1, max_lines=1, scale=1)
+                                edit_last_name = gr.Textbox(label="Nom *", placeholder="Dupont", lines=1, max_lines=1, scale=1)
+                            with gr.Row(elem_classes=["profile-actions-row"]):
+                                cancel_profile_button = gr.Button("Annuler", variant="secondary")
+                                save_profile_button = gr.Button("Enregistrer", variant="primary")
 
-                with gr.Accordion("Changer de mot de passe", open=False, elem_classes=["profile-accordion"]) as password_accordion:
-                    current_pwd_input = gr.Textbox(label="Mot de passe actuel *", type="password", placeholder="••••••••")
-                    new_pwd_input = gr.Textbox(
-                        label="Nouveau mot de passe *",
-                        type="password",
-                        placeholder="••••••••",
-                        info="8 car. min, 1 majuscule, 1 chiffre, 1 car. spécial",
-                    )
-                    confirm_pwd_input = gr.Textbox(label="Confirmer le nouveau mot de passe *", type="password", placeholder="••••••••")
-                    btn_submit_pwd = gr.Button("Mettre à jour le mot de passe", variant="primary")
+                        with gr.Column(elem_classes=["profile-panel"]):
+                            gr.HTML(_profile_section_head(
+                                "Activité récente",
+                                "Vos dernières discussions : cliquez sur l'une d'elles pour la rouvrir.",
+                            ))
+                            profile_recent = gr.HTML(_profile_recent_html([]))
+                            with gr.Row(elem_classes=["profile-actions-row"]):
+                                btn_start_clear_history = gr.Button("Effacer mon historique", variant="secondary", size="sm")
+                            with gr.Column(visible=False, elem_classes=["delete-confirm-box"]) as clear_history_confirm:
+                                gr.Markdown("**Effacer tout votre historique ?** Toutes vos discussions seront supprimées définitivement. Votre compte est conservé.")
+                                with gr.Row(elem_classes=["profile-actions-row"]):
+                                    btn_cancel_clear_history = gr.Button("Annuler", variant="secondary")
+                                    btn_confirm_clear_history = gr.Button("Oui, tout effacer", variant="stop")
 
-                with gr.Column(elem_classes=["danger-zone"]) as danger_zone_section:
-                    gr.HTML(
-                        '<div class="danger-zone-title">⚠️ Zone de danger (RGPD)</div>'
-                        '<div class="danger-zone-desc">La suppression de votre compte efface définitivement toutes vos conversations et données associées. Conformément à l\'Art. 7-3 du RGPD, le retrait de votre consentement s\'exerce par cette suppression.</div>'
-                    )
-                    btn_start_delete_account = gr.Button("Supprimer mon compte", variant="stop", size="sm")
+                        with gr.Column(elem_classes=["profile-panel"]):
+                            gr.HTML(_profile_section_head(
+                                "Sécurité",
+                                "Changez votre mot de passe. Le nouveau sera demandé à la prochaine connexion.",
+                            ))
+                            with gr.Accordion("Changer de mot de passe", open=False, elem_classes=["profile-accordion"]) as password_accordion:
+                                current_pwd_input = gr.Textbox(label="Mot de passe actuel *", type="password", placeholder="••••••••")
+                                new_pwd_input = gr.Textbox(
+                                    label="Nouveau mot de passe *",
+                                    type="password",
+                                    placeholder="••••••••",
+                                    info="8 caractères min., 1 majuscule, 1 chiffre, 1 caractère spécial",
+                                )
+                                confirm_pwd_input = gr.Textbox(label="Confirmer le nouveau mot de passe *", type="password", placeholder="••••••••")
+                                btn_submit_pwd = gr.Button("Mettre à jour le mot de passe", variant="primary")
 
-                    with gr.Column(visible=False, elem_classes=["delete-confirm-box"]) as delete_confirm_section:
-                        gr.Markdown("⚠️ **Attention :** Cette action est irréversible. Pour confirmer la suppression définitive de votre compte, saisissez votre mot de passe.")
-                        delete_password_input = gr.Textbox(label="Mot de passe de confirmation *", type="password", placeholder="••••••••")
-                        with gr.Row():
-                            btn_confirm_delete_account = gr.Button("Confirmer la suppression définitive", variant="stop")
-                            btn_cancel_delete_account = gr.Button("Annuler", variant="secondary")
+                        with gr.Column(elem_classes=["danger-zone"]) as danger_zone_section:
+                            gr.HTML(
+                                '<div class="danger-zone-title">Supprimer le compte</div>'
+                                '<div class="danger-zone-desc">La suppression de votre compte efface définitivement toutes vos conversations et données associées.</div>'
+                            )
+                            btn_start_delete_account = gr.Button("Supprimer mon compte", variant="stop", size="sm")
 
-                with gr.Row(elem_classes=["profile-btn-row"]):
-                    edit_profile_button = gr.Button("Modifier le profil", variant="primary")
-                    disconnect_button = gr.Button("Déconnexion", variant="stop")
-
-                with gr.Row(elem_classes=["profile-back-row"]):
-                    btn_back_to_conv = gr.Button("← Retour aux conversations", size="sm")
+                            with gr.Column(visible=False, elem_classes=["delete-confirm-box"]) as delete_confirm_section:
+                                gr.Markdown("**Attention :** cette action est irréversible. Pour confirmer la suppression définitive de votre compte, saisissez votre mot de passe.")
+                                delete_password_input = gr.Textbox(label="Mot de passe de confirmation *", type="password", placeholder="••••••••")
+                                with gr.Row(elem_classes=["profile-actions-row"]):
+                                    btn_cancel_delete_account = gr.Button("Annuler", variant="secondary")
+                                    btn_confirm_delete_account = gr.Button("Confirmer la suppression définitive", variant="stop")
 
             # --- Pages Légales ---
             with gr.Column(visible=False, elem_classes=["profile-card"]) as legal_mentions_page:
@@ -1638,10 +1736,6 @@ def build_app():
                 with gr.Column(elem_id="conv-sidebar"):
                     new_chat_btn = gr.Button("+ Nouvelle conversation", elem_classes=["new-chat-btn"])
                     conv_list_html = gr.HTML(_conv_list_html([]), elem_classes=["conv-list"])
-                    # Canal caché : le JavaScript de l'historique y écrit l'action (sélection,
-                    # renommage, suppression) puis clique sur le bouton caché.
-                    conv_action_input = gr.Textbox(elem_id="conv-action-input", elem_classes=["hidden-btn"], show_label=False, container=False)
-                    conv_action_btn = gr.Button(elem_id="conv-action-btn", elem_classes=["hidden-btn"])
 
                 with gr.Column(elem_id="conv-main"):
                     with gr.Row(elem_classes=["chat-toolbar"]):
@@ -1723,6 +1817,11 @@ def build_app():
             btn_show_privacy = gr.Button(elem_id="btn-show-privacy", elem_classes=["hidden-btn"])
             btn_show_cgu = gr.Button(elem_id="btn-show-cgu", elem_classes=["hidden-btn"])
             btn_show_registry = gr.Button(elem_id="btn-show-registry", elem_classes=["hidden-btn"])
+            # Canal caché : le JavaScript y écrit une action sur une discussion (sélection,
+            # renommage, suppression, ouverture depuis le profil) puis clique sur le bouton caché.
+            # Il est dans le pied de page, toujours présent : Gradio retire du DOM les pages masquées.
+            conv_action_input = gr.Textbox(elem_id="conv-action-input", elem_classes=["hidden-btn"], show_label=False, container=False)
+            conv_action_btn = gr.Button(elem_id="conv-action-btn", elem_classes=["hidden-btn"])
 
         status_timer = gr.Timer(30)
         status_timer.tick(_status_badges_html, outputs=[system_status_box], show_progress="hidden", api_name=False)
@@ -1802,21 +1901,36 @@ def build_app():
             ]
         )
 
-        def go_to_profile_view(user):
-            s_in, s_up, prof, leg_m, leg_p, leg_c, leg_r, doc, conv = go_to_page("profile", user)
-            if user is None:
-                return s_in, s_up, prof, leg_m, leg_p, leg_c, leg_r, doc, conv, gr.update()
+        def _profile_payload(user):
+            """Contenu dynamique du profil : en-tête et activité récente."""
             try:
-                fresh_stats = conv_storage.get_user_activity_stats(user.nom_util)
+                stats = conv_storage.get_user_activity_stats(user.nom_util)
             except Exception:
-                fresh_stats = {}
-            card_html = _profile_card_html(user, fresh_stats)
-            return s_in, s_up, prof, leg_m, leg_p, leg_c, leg_r, doc, conv, card_html
+                stats = {}
+            try:
+                recent = conv_storage.list_conversations(user.nom_util)
+            except Exception:
+                recent = []
+            return _profile_card_html(user, stats), _profile_recent_html(recent)
+
+        def go_to_profile_view(user):
+            pages = go_to_page("profile", user)
+            if user is None:
+                return (*pages, *(gr.update() for _ in range(7)))
+            card_html, recent_html = _profile_payload(user)
+            return (
+                *pages,
+                card_html, user.prenom, user.nom, recent_html, "",
+                gr.update(visible=False), gr.update(visible=True),
+            )
 
         go_to_profile_btn.click(
             go_to_profile_view,
             inputs=[session_user],
-            outputs=page_outputs + [profile_info],
+            outputs=page_outputs + [
+                profile_info, edit_first_name, edit_last_name, profile_recent, profile_status,
+                clear_history_confirm, btn_start_clear_history,
+            ],
         )
 
         def do_sign_up(first_name, last_name, password, confirm, rgpd_consent):
@@ -1860,7 +1974,7 @@ def build_app():
             _forget_view(request)
             return (
                 None, gr.update(visible=True), gr.update(visible=False), gr.update(visible=False), "", "", "",
-                gr.update(visible=False, open=False), gr.update(visible=True), "",
+                "",
                 gr.update(value=[], placeholder=_welcome_banner_html()), _conv_list_html([]), None, "", gr.update(visible=False),
                 gr.update(value=_status_badges_html()), gr.update(value=None, interactive=False)
             )
@@ -1869,63 +1983,79 @@ def build_app():
             do_disconnect,
             outputs=[
                 session_user, signin_page, profile_page, conversation_page, signin_first_name, signin_last_name, signin_password,
-                profile_edit_form, edit_profile_button, profile_status,
+                profile_status,
                 chatbot, conv_list_html, current_conv_id, header_user_name, header_profile_container,
                 system_status_box, csv_download_btn
             ]
         )
 
-        def start_edit(user):
+        def cancel_edit(user):
+            """Remet les champs aux valeurs actuelles du compte."""
             if user is None:
-                return gr.update(), gr.update(), gr.update(visible=False, open=False), gr.update(visible=True)
-            return user.prenom, user.nom, gr.update(visible=True, open=True), gr.update(visible=False)
-
-        edit_profile_button.click(
-            start_edit,
-            inputs=[session_user],
-            outputs=[edit_first_name, edit_last_name, profile_edit_form, edit_profile_button]
-        )
-
-        def cancel_edit():
-            return gr.update(visible=False, open=False), gr.update(visible=True), ""
+                return gr.update(), gr.update(), ""
+            return user.prenom, user.nom, ""
 
         cancel_profile_button.click(
             cancel_edit,
-            outputs=[profile_edit_form, edit_profile_button, profile_status]
+            inputs=[session_user],
+            outputs=[edit_first_name, edit_last_name, profile_status],
         )
 
         def do_save_profile(user, first_name, last_name):
             if user is None:
-                return (
-                    user, _status_html("Session expirée, merci de vous reconnecter.", ok=False), "",
-                    gr.update(visible=False, open=False), gr.update(visible=True), gr.update()
-                )
+                return user, _status_html("Session expirée, merci de vous reconnecter.", ok=False), gr.update(), gr.update(), gr.update(), gr.update()
             result = auth_service.update_profile(user, first_name, last_name)
             if not result.ok:
-                try:
-                    stats = conv_storage.get_user_activity_stats(user.nom_util)
-                except Exception:
-                    stats = {}
-                return (
-                    user, _status_html(result.message, ok=False), _profile_card_md(user, stats),
-                    gr.update(visible=True, open=True), gr.update(visible=False), gr.update()
-                )
+                return user, _status_html(result.message, ok=False), gr.update(), gr.update(), gr.update(), gr.update()
             updated_user = result.user or user
             gr.Info(result.message)
-            header_str = _header_user_html(updated_user)
             try:
                 stats = conv_storage.get_user_activity_stats(updated_user.nom_util)
             except Exception:
                 stats = {}
             return (
-                updated_user, _status_html(result.message, ok=True), _profile_card_md(updated_user, stats),
-                gr.update(visible=False, open=False), gr.update(visible=True), header_str
+                updated_user, _status_html(result.message, ok=True), _profile_card_html(updated_user, stats),
+                _header_user_html(updated_user), updated_user.prenom, updated_user.nom,
             )
 
         save_profile_button.click(
             do_save_profile,
             inputs=[session_user, edit_first_name, edit_last_name],
-            outputs=[session_user, profile_status, profile_info, profile_edit_form, edit_profile_button, header_user_name]
+            outputs=[session_user, profile_status, profile_info, header_user_name, edit_first_name, edit_last_name],
+        )
+
+        # --- Effacer l'historique (le compte est conservé) ---
+        btn_start_clear_history.click(
+            lambda: (gr.update(visible=True), gr.update(visible=False)),
+            outputs=[clear_history_confirm, btn_start_clear_history],
+        )
+        btn_cancel_clear_history.click(
+            lambda: (gr.update(visible=False), gr.update(visible=True)),
+            outputs=[clear_history_confirm, btn_start_clear_history],
+        )
+
+        def do_clear_history(user, request: gr.Request = None):
+            if user is None:
+                gr.Warning("Session expirée, veuillez vous reconnecter.")
+                return tuple(gr.update() for _ in range(8))
+            conv_storage.delete_all_conversations(user.nom_util)
+            _set_view(request, None)
+            gr.Info("Votre historique de discussions a été effacé.")
+            card_html, recent_html = _profile_payload(user)
+            return (
+                card_html, recent_html,
+                [], None, _conv_list_html([]), gr.update(value=None, interactive=False),
+                gr.update(visible=False), gr.update(visible=True),
+            )
+
+        btn_confirm_clear_history.click(
+            do_clear_history,
+            inputs=[session_user],
+            outputs=[
+                profile_info, profile_recent,
+                chatbot, current_conv_id, conv_list_html, csv_download_btn,
+                clear_history_confirm, btn_start_clear_history,
+            ],
         )
 
         # --- Secure Password Change (R2) ---
@@ -2265,6 +2395,24 @@ def build_app():
             do_conv_action,
             inputs=[conv_action_input, session_user, current_conv_id],
             outputs=[chatbot, current_conv_id, conv_list_html, csv_download_btn],
+            show_progress="hidden",
+        )
+
+        def open_chat_from_profile(action_json, user):
+            """Clic dans « Activité récente » : on affiche la page de discussion (le chargement
+            de la discussion est fait par do_conv_action, sur le même clic)."""
+            try:
+                payload = json.loads(action_json or "{}")
+            except ValueError:
+                payload = {}
+            if user is None or not payload.get("open"):
+                return tuple(gr.update() for _ in page_outputs)
+            return go_to_page("home", user)
+
+        conv_action_btn.click(
+            open_chat_from_profile,
+            inputs=[conv_action_input, session_user],
+            outputs=page_outputs,
             show_progress="hidden",
         )
 

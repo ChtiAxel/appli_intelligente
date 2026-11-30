@@ -52,9 +52,7 @@ class UiAndLoggingTests(unittest.TestCase):
         self.assertIn("profile-id", html)
         self.assertIn("jean.dupont", html)
         self.assertIn("profile-role", html)
-        self.assertIn("Enseignant", html)
-        self.assertIn("badge-prof", html)
-        self.assertIn("profile-badge", html)
+        self.assertNotIn("profile-badge", html)
         self.assertIn("profile-stats-grid", html)
 
         # Edge cases: stripped spaces, single name fallback
@@ -82,46 +80,28 @@ class UiAndLoggingTests(unittest.TestCase):
         self.assertNotIn("<script>", html_xss)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html_xss)
 
-        # RGPD Consent badge
+        # Plus de badge RGPD ni d'émoji dans l'en-tête du profil
         from datetime import datetime
         user_rgpd = User(
             prenom="Noa",
             nom="Gaillard",
             mdp="hash",
+            role="ADMIN",
             rgpd_accepted_at=datetime(2026, 10, 13, 12, 0),
         )
         html_rgpd = _profile_card_html(user_rgpd)
-        self.assertIn("profile-rgpd-badge", html_rgpd)
-        self.assertIn("Consentement RGPD", html_rgpd)
-        self.assertIn("13/10/2026", html_rgpd)
+        self.assertNotIn("RGPD", html_rgpd)
+        self.assertNotIn("🛡", html_rgpd)
 
-    def test_profile_card_html_roles(self):
+    def test_profile_card_html_has_no_role_badge(self):
         from NaturSQL.ui_gradio import _profile_card_html
         from NaturSQL.storage.users import User
 
-        # PROF role
-        user_prof = User(prenom="Marie", nom="Curie", mdp="hash", role="PROF")
-        html_prof = _profile_card_html(user_prof)
-        self.assertIn("Enseignant", html_prof)
-        self.assertIn("badge-prof", html_prof)
-
-        # SECRETAIRE role
-        user_sec = User(prenom="Claire", nom="Dubois", mdp="hash", role="SECRETAIRE")
-        html_sec = _profile_card_html(user_sec)
-        self.assertIn("Secrétaire", html_sec)
-        self.assertIn("badge-secretaire", html_sec)
-
-        # ADMIN role
-        user_admin = User(prenom="Alain", nom="Turing", mdp="hash", role="ADMIN")
-        html_admin = _profile_card_html(user_admin)
-        self.assertIn("Administrateur", html_admin)
-        self.assertIn("badge-admin", html_admin)
-
-        # Unknown / default role fallback
-        user_unknown = User(prenom="Luc", nom="Inconnu", mdp="hash", role="OTHER")
-        html_unknown = _profile_card_html(user_unknown)
-        self.assertIn("Enseignant", html_unknown)
-        self.assertIn("badge-prof", html_unknown)
+        for role, label in (("PROF", "Enseignant"), ("SECRETAIRE", "Secrétaire"), ("ADMIN", "Administrateur")):
+            rendered = _profile_card_html(User(prenom="Marie", nom="Curie", mdp="hash", role=role))
+            self.assertIn("Marie Curie", rendered)
+            self.assertNotIn(label, rendered)
+            self.assertNotIn("profile-badge", rendered)
 
     def test_profile_and_header_do_not_render_avatars(self):
         from NaturSQL.ui_gradio import _profile_card_html, _header_user_html
@@ -172,14 +152,15 @@ class UiAndLoggingTests(unittest.TestCase):
         self.assertIn(".profile-role", custom_css)
         self.assertIn(".profile-id", custom_css)
         self.assertIn(".profile-accordion", custom_css)
-        self.assertIn(".profile-btn-row", custom_css)
+        self.assertIn(".profile-topbar", custom_css)
+        self.assertNotIn(".profile-side", custom_css)
+        self.assertIn(".profile-panel", custom_css)
+        self.assertIn(".profile-initials", custom_css)
+        self.assertIn(".profile-recent-item", custom_css)
 
         # CSS additions for V2 / Milestone 3
         self.assertNotIn(".toast-wrap { display: none !important; }", custom_css)
-        self.assertIn(".profile-badge", custom_css)
-        self.assertIn(".badge-prof", custom_css)
-        self.assertIn(".badge-secretaire", custom_css)
-        self.assertIn(".badge-admin", custom_css)
+        self.assertNotIn(".profile-badge", custom_css)
         self.assertIn(".profile-stats-grid", custom_css)
         self.assertIn(".profile-stat-box", custom_css)
         self.assertIn(".profile-stat-value", custom_css)
@@ -189,7 +170,7 @@ class UiAndLoggingTests(unittest.TestCase):
         self.assertIn(".danger-zone-title", custom_css)
         self.assertIn(".danger-zone-desc", custom_css)
         self.assertIn(".delete-confirm-box", custom_css)
-        self.assertIn(".profile-rgpd-badge", custom_css)
+        self.assertNotIn(".profile-rgpd-badge", custom_css)
 
         app = build_app()
         # Find accordion block in app components
@@ -198,7 +179,6 @@ class UiAndLoggingTests(unittest.TestCase):
             if isinstance(comp, gr.Accordion)
         ]
         self.assertTrue(len(accordions) >= 1)
-        self.assertEqual(accordions[0].label, "Modifier mes informations")
 
         # Verify password change accordion and avatar accordion exist
         accordion_labels = [a.label for a in accordions]
@@ -230,13 +210,12 @@ class UiAndLoggingTests(unittest.TestCase):
         ]
         self.assertTrue(len(stop_buttons) >= 1)
 
-        # Personal data export is no longer shown in the profile
-        download_buttons = [
-            comp for comp in app.blocks.values()
+        # Seul le CSV des résultats se télécharge (pas d'export dans le profil)
+        download_labels = [
+            comp.label for comp in app.blocks.values()
             if isinstance(comp, gr.DownloadButton)
         ]
-        self.assertEqual(len(download_buttons), 1)
-        self.assertEqual(download_buttons[0].label, "Telecharger en CSV")
+        self.assertEqual(download_labels, ["Telecharger en CSV"])
 
         # Verify RGPD Checkbox exists
         rgpd_checkboxes = [
