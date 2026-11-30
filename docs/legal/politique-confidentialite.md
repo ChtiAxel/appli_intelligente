@@ -64,9 +64,9 @@ Les traitements opérés par NaturSQL reposent sur :
 Conformément à la réglementation européenne, vous disposez des droits suivants :
 
 - **Droit d'accès (Art. 15)** : Vous pouvez consulter l'ensemble des informations rattachées à votre compte sur votre page profil.
-- **Droit de rectification (Art. 16)** : Vous pouvez modifier à tout moment votre prénom, votre nom ou votre mot de passe depuis l'accordéon de votre profil.
-- **Droit à l'effacement (« Droit à l'oubli » - Art. 17)** : Accessible directement en un clic via le bouton « Supprimer mon compte » dans la Zone de Danger de votre profil.
-- **Droit à la portabilité (Art. 20)** : Vous pouvez télécharger l'intégralité de vos données personnelles et de votre historique au format JSON structuré grâce au bouton dédié « Télécharger mes données personnelles (JSON) ».
+- **Droit de rectification (Art. 16)** : Vous pouvez modifier à tout moment votre prénom, votre nom ou votre mot de passe depuis votre page profil.
+- **Droit à l'effacement (« Droit à l'oubli » - Art. 17)** : Accessible directement en un clic via le bouton « Supprimer mon compte » en bas de votre page profil.
+- **Droit à la portabilité (Art. 20)** : Sur simple demande par courriel à l'adresse ci-dessous, une copie de vos données personnelles et de votre historique vous est transmise dans un format structuré (JSON), dans un délai d'un mois.
 - **Droit de retrait du consentement (Art. 7-3)** : Le retrait de votre consentement s'exerce simplement et à tout instant par la clôture/suppression de votre compte.
 
 Pour toute question ou exercice direct auprès du responsable de traitement, vous pouvez adresser un courriel à : `iut-calais-info@univ-littoral.fr` ou au DPO de l'établissement : `dpo@univ-littoral.fr`. Si vous estimez que vos droits ne sont pas respectés, vous conservez le droit d'introduire une réclamation auprès de la [CNIL (Commission Nationale de l'Informatique et des Libertés)](https://www.cnil.fr).
