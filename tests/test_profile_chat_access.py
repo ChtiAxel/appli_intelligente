@@ -107,12 +107,18 @@ def test_conv_list_html_escapes_titles_and_marks_active():
 
 def test_add_user_msg_blocks_second_question_while_answer_pending(application):
     event = callback(application, "add_user_msg")
-    _, history = event.fn("Première question", [])
+    chat_upd, history = event.fn("Première question", [])
+    assert chat_upd["interactive"] is False
+    assert chat_upd["value"] == ""
     assert ui_gradio._is_typing(history[-1])
     with pytest.raises(gr.Error):
         event.fn("Deuxième question", history)
-    with pytest.raises(gr.Error):
-        event.fn("   ", [])
+    empty_chat_upd, empty_hist_upd = event.fn("   ", [])
+    assert empty_chat_upd == gr.update()
+    assert empty_hist_upd == gr.update()
+    empty_chat_upd2, empty_hist_upd2 = event.fn("", history[:-1])
+    assert empty_chat_upd2 == gr.update()
+    assert empty_hist_upd2 == gr.update()
 
 
 async def test_late_answer_does_not_overwrite_new_conversation(app_and_storage):
@@ -161,7 +167,56 @@ def test_conv_action_select_loads_history_with_sql(app_and_storage):
         SimpleNamespace(role="assistant", content="Il y a 2 cours.", sql_generated="SELECT 2"),
     ]
     event = callback(app, "do_conv_action")
-    history, cid, list_html, _ = event.fn(json.dumps({"action": "select", "cid": 7}), User("Jean", "Dupont", "hash"), None)
+    history, cid, list_html, _, chat_upd = event.fn(json.dumps({"action": "select", "cid": 7}), User("Jean", "Dupont", "hash"), None)
     assert cid == 7
     assert "```sql" in history[1]["content"]  # anciens messages « Sans SQL » : SQL réintégré
     assert 'conv-item active" data-cid="7"' in list_html
+    assert chat_upd["interactive"] is True
+
+
+async def test_bot_respond_ignores_when_last_message_is_assistant(app_and_storage):
+    app, _ = app_and_storage
+    user = User("Jean", "Dupont", "hash")
+    history = [
+        {"role": "user", "content": "Salut"},
+        {"role": "assistant", "content": "Réponse précédente."},
+    ]
+    event = callback(app, "bot_respond")
+    with patch("NaturSQL.ui_gradio.ask_database_checked", new_callable=AsyncMock) as ask:
+        replies = [reply async for reply in event.fn(user, history, 1)]
+    ask.assert_not_called()
+    assert replies[-1][0] == gr.update()
+
+
+async def test_bot_respond_ollama_offline_hides_ip_and_marks_error(app_and_storage):
+    from NaturSQL.ollama_client.ollama_wrapper_iut import OllamaConnectionError
+
+    app, storage = app_and_storage
+    storage.create_conversation.return_value = _conv(42, "Question")
+    user = User("Jean", "Dupont", "hash")
+    history = [
+        {"role": "user", "content": "Combien de cours ?"},
+        {"role": "assistant", "content": ui_gradio.TYPING_HTML},
+    ]
+    event = callback(app, "bot_respond")
+    with patch("NaturSQL.ui_gradio.LLMClient") as llm, patch("NaturSQL.ui_gradio.ask_database_checked", new_callable=AsyncMock) as ask:
+        llm.return_value.generate_title = AsyncMock(side_effect=OllamaConnectionError("Le serveur IA est actuellement indisponible."))
+        replies = [reply async for reply in event.fn(user, history, None)]
+    # Fail-fast : si generate_title échoue pour connexion, ask_database_checked n'est pas rappelé.
+    ask.assert_not_called()
+    content = replies[-1][0][-1]["content"]
+    assert "Le serveur IA est actuellement indisponible." in content
+    assert "nsql-error-msg" in content
+    assert "10.22.28.190" not in content
+    assert "11434" not in content
+    assert replies[-1][4]["interactive"] is True
+
+
+def test_on_chatbot_feedback_ignores_error_messages(app_and_storage):
+    app, storage = app_and_storage
+    event = callback(app, "on_chatbot_feedback")
+    like_data = SimpleNamespace(liked=False, value='<span class="nsql-error-msg"></span>**Erreur :** Le serveur IA est actuellement indisponible.')
+    box_upd, input_upd = event.fn(like_data, 1)
+    storage.add_feedback.assert_not_called()
+    assert box_upd["visible"] is False
+    assert input_upd["value"] == ""

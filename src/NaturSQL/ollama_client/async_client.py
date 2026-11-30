@@ -13,8 +13,11 @@ from typing import Any, Mapping, Optional
 import aiohttp
 
 from NaturSQL import config
+from shared.logging import get_logger
 
 from .ollama_wrapper_iut import OllamaConnectionError, OllamaResponseError
+
+logger = get_logger("ollama_client.async_client")
 
 
 class AsyncOllamaClient:
@@ -58,21 +61,29 @@ class AsyncOllamaClient:
             body["options"] = dict(options)
 
         url = f"{self.base_url}/api/generate"
-        timeout = aiohttp.ClientTimeout(total=self.timeout_s)
+        connect_timeout = min(3.0, self.timeout_s)
+        timeout = aiohttp.ClientTimeout(
+            total=self.timeout_s,
+            connect=connect_timeout,
+            sock_connect=connect_timeout,
+        )
         try:
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.post(url, json=body) as response:
                     status = response.status
                     raw = await response.text()
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
-            raise OllamaConnectionError(f"Impossible de joindre Ollama à {url} : {exc}") from exc
+            logger.error("Impossible de joindre Ollama à %s : %s", url, exc)
+            raise OllamaConnectionError("Le serveur IA est actuellement indisponible.") from exc
 
         if status != 200:
-            raise OllamaResponseError(f"Ollama a répondu {status} sur {url} : {raw[:200]!r}")
+            logger.error("Ollama a répondu %s sur %s : %r", status, url, raw[:200])
+            raise OllamaResponseError(f"Le serveur IA a renvoyé une erreur HTTP {status}.")
         try:
             payload = json.loads(raw)
         except json.JSONDecodeError as exc:
-            raise OllamaResponseError(f"Réponse non-JSON depuis {url} : {raw[:200]!r}") from exc
+            logger.error("Réponse non-JSON depuis %s : %r", url, raw[:200])
+            raise OllamaResponseError("Le serveur IA a renvoyé une réponse invalide.") from exc
 
         text = payload.get("response") if isinstance(payload, dict) else None
         if not isinstance(text, str):

@@ -33,6 +33,10 @@ from .service.core import (
 )
 from .service.monitoring import get_system_status
 from .ollama_client.llm import LLMClient
+from .ollama_client.ollama_wrapper_iut import OllamaConnectionError
+from shared.logging import get_logger
+
+logger = get_logger("ui_gradio")
 
 def load_markdown(filename: str) -> str:
     candidates = [
@@ -621,6 +625,17 @@ body.nsql-sidebar-hidden #conv-sidebar {
     justify-content: flex-end !important;
     gap: 6px;
     margin-top: 6px;
+}
+#conv-chat .message-row:has(.nsql-error-msg) .message-buttons,
+#conv-chat .message-wrap:has(.nsql-error-msg) .message-buttons,
+#conv-chat .message-row:has(.typing-indicator) .message-buttons,
+#conv-chat .message-wrap:has(.typing-indicator) .message-buttons {
+    display: none !important;
+}
+#conv-input-row:has(textarea[disabled], input[disabled]) .send-btn {
+    opacity: 0.45 !important;
+    pointer-events: none !important;
+    cursor: not-allowed !important;
 }
 /* Bouton « œil » des champs mot de passe */
 .nsql-eye-host { position: relative; }
@@ -1453,6 +1468,11 @@ def _is_typing(message: Any) -> bool:
     return "typing-indicator" in _message_text(message.get("content", ""))
 
 
+def _format_error_msg(message: str) -> str:
+    """Formate un message d'erreur avec un marqueur CSS pour masquer le feedback."""
+    return f'<span class="nsql-error-msg"></span>**Erreur :** {message}'
+
+
 def _message_text(raw_msg: Any) -> str:
     """Texte brut d'un message de l'historique Gradio (str, liste de parties ou tuple)."""
     if isinstance(raw_msg, list):
@@ -2074,11 +2094,13 @@ def build_app():
         def add_user_msg(message, history):
             """Étape 1 : affiche la question et l'indicateur « réponse en cours »."""
             if not message or not message.strip():
-                # Erreur silencieuse : stoppe la chaîne (.success) sans message à l'écran.
-                raise gr.Error("Message vide.", visible=False)
+                return gr.update(), gr.update()
             if history and _is_typing(history[-1]):
                 raise gr.Error("Une réponse est déjà en cours de génération dans cette discussion. Patientez avant d'envoyer une nouvelle question.")
-            return "", history + [{"role": "user", "content": message}, {"role": "assistant", "content": TYPING_HTML}]
+            return (
+                gr.update(value="", interactive=False),
+                history + [{"role": "user", "content": message}, {"role": "assistant", "content": TYPING_HTML}],
+            )
 
         async def bot_respond(user, history, current_cid, request: gr.Request = None):
             """Étape 2 : génère la réponse, l'enregistre et met à jour l'historique.
@@ -2087,7 +2109,11 @@ def build_app():
             enregistrée dans sa conversation mais la discussion affichée n'est pas touchée.
             """
             if not user or not history:
-                yield gr.update(), gr.update(), gr.update(), gr.update()
+                yield gr.update(), gr.update(), gr.update(), gr.update(), gr.update()
+                return
+            last_role = history[-1].get("role") if isinstance(history[-1], dict) else None
+            if not _is_typing(history[-1]) and last_role != "user":
+                yield gr.update(), gr.update(), gr.update(), gr.update(), gr.update()
                 return
 
             base = history[:-1] if _is_typing(history[-1]) else list(history)
@@ -2096,13 +2122,21 @@ def build_app():
                     yield update
             except Exception as e:
                 # Filet de sécurité : l'indicateur de chargement ne doit jamais rester bloqué.
+                logger.exception("Erreur inattendue dans bot_respond (conv=%s)", current_cid)
                 _view(request)["pending"].discard(current_cid)
-                yield base + [{"role": "assistant", "content": f"**Erreur :** {e}"}], gr.update(), gr.update(), gr.update()
+                yield (
+                    base + [{"role": "assistant", "content": _format_error_msg(str(e))}],
+                    gr.update(),
+                    gr.update(),
+                    gr.update(),
+                    gr.update(interactive=True),
+                )
 
         async def _respond(user, base, current_cid, request):
             user_msg = _message_text(base[-1]["content"])
             view = _view(request)
             token = view["token"]
+            ollama_offline_exc: Optional[OllamaConnectionError] = None
 
             if current_cid is None:
                 # La discussion apparaît dans l'historique dès le premier message,
@@ -2120,13 +2154,16 @@ def build_app():
                     cid if view["cid"] == cid else gr.update(),
                     _conv_list_html(conversations, view["cid"]),
                     gr.update(),
+                    gr.update(),
                 )
                 try:
                     title = await LLMClient().generate_title(user_msg)
                     if title and title.strip():
                         await asyncio.to_thread(conv_storage.rename_conversation, cid, title)
                         conversations = await asyncio.to_thread(_owned_conversations, user)
-                        yield gr.update(), gr.update(), _conv_list_html(conversations, view["cid"]), gr.update()
+                        yield gr.update(), gr.update(), _conv_list_html(conversations, view["cid"]), gr.update(), gr.update()
+                except OllamaConnectionError as exc:
+                    ollama_offline_exc = exc
                 except Exception:
                     pass  # Le titre provisoire reste en place.
             else:
@@ -2136,6 +2173,8 @@ def build_app():
 
             csv_file = None
             try:
+                if ollama_offline_exc is not None:
+                    raise ollama_offline_exc
                 is_correction = user_msg.startswith("[Correction demandée] :")
                 last_user, last_assistant = (None, None)
                 sql_check = None  # contrôle A/B : seulement pour une question normale
@@ -2175,8 +2214,13 @@ def build_app():
                 await asyncio.to_thread(conv_storage.add_message, cid, "assistant", bot_md, sql_str)
                 if results:
                     csv_file = create_results_csv(results)
+            except OllamaConnectionError as e:
+                logger.warning("Serveur IA indisponible (conv=%s) : %s", cid, e)
+                bot_md = _format_error_msg("Le serveur IA est actuellement indisponible.")
+                await asyncio.to_thread(conv_storage.add_message, cid, "assistant", bot_md)
             except Exception as e:
-                bot_md = f"**Erreur :** {str(e)}"
+                logger.exception("Erreur lors de la génération de la réponse (conv=%s)", cid)
+                bot_md = _format_error_msg(str(e))
                 await asyncio.to_thread(conv_storage.add_message, cid, "assistant", bot_md)
             finally:
                 view["pending"].discard(cid)
@@ -2189,11 +2233,17 @@ def build_app():
 
             if not still_here:
                 # L'utilisateur regarde une autre discussion : on ne l'écrase pas.
-                yield gr.update(), gr.update(), list_html, gr.update()
+                yield gr.update(), gr.update(), list_html, gr.update(), gr.update()
                 return
 
             csv_btn_update = gr.update(value=csv_file, interactive=True) if csv_file else gr.update(value=None, interactive=False)
-            yield base + [{"role": "assistant", "content": bot_md}], cid, list_html, csv_btn_update
+            yield (
+                base + [{"role": "assistant", "content": bot_md}],
+                cid,
+                list_html,
+                csv_btn_update,
+                gr.update(interactive=True),
+            )
 
         # Plusieurs réponses peuvent être générées en parallèle (autres discussions,
         # autres utilisateurs) : pas de file d'attente unique ni d'envoi ignoré.
@@ -2208,7 +2258,7 @@ def build_app():
             ).success(
                 bot_respond,
                 inputs=[session_user, chatbot, current_conv_id],
-                outputs=[chatbot, current_conv_id, conv_list_html, csv_download_btn],
+                outputs=[chatbot, current_conv_id, conv_list_html, csv_download_btn, chat_input],
                 show_progress="hidden",
                 # Sans « multiple », Gradio ignore la réponse demandée si une autre
                 # réponse est encore en cours (cause du bug « + » puis envoi).
@@ -2217,6 +2267,9 @@ def build_app():
             )
 
         def on_chatbot_feedback(like_data: gr.LikeData, current_cid):
+            val_text = _message_text(getattr(like_data, "value", ""))
+            if "nsql-error-msg" in val_text or "**Erreur :**" in val_text:
+                return gr.update(visible=False), gr.update(value="")
             is_liked = like_data.liked is True or like_data.liked == "Like"
             if current_cid is not None:
                 rating = 1 if is_liked else -1
@@ -2274,7 +2327,7 @@ def build_app():
             ).success(
                 bot_respond,
                 inputs=[session_user, chatbot, current_conv_id],
-                outputs=[chatbot, current_conv_id, conv_list_html, csv_download_btn],
+                outputs=[chatbot, current_conv_id, conv_list_html, csv_download_btn, chat_input],
                 show_progress="hidden",
                 trigger_mode="multiple",
                 concurrency_limit=None,
@@ -2282,18 +2335,18 @@ def build_app():
 
         def do_new_conversation(user, request: gr.Request = None):
             _set_view(request, None)
-            return [], None, _conv_list_html(_owned_conversations(user)), gr.update(value=None, interactive=False), gr.update(visible=False)
+            return [], None, _conv_list_html(_owned_conversations(user)), gr.update(value=None, interactive=False), gr.update(visible=False), gr.update(interactive=True)
 
         new_chat_btn.click(
             do_new_conversation,
             inputs=[session_user],
-            outputs=[chatbot, current_conv_id, conv_list_html, csv_download_btn, feedback_box],
+            outputs=[chatbot, current_conv_id, conv_list_html, csv_download_btn, feedback_box, chat_input],
             show_progress="hidden",
         )
 
         def do_conv_action(action_json, user, current_cid, request: gr.Request = None):
             """Sélection, renommage ou suppression d'une discussion depuis l'historique."""
-            no_change = (gr.update(), gr.update(), gr.update(), gr.update())
+            no_change = (gr.update(), gr.update(), gr.update(), gr.update(), gr.update())
             if not user or not action_json:
                 return no_change
             try:
@@ -2307,20 +2360,21 @@ def build_app():
             conversations = _owned_conversations(user)
             if cid not in {c.id for c in conversations}:
                 gr.Warning("Discussion introuvable.")
-                return gr.update(), gr.update(), _conv_list_html(conversations, current_cid), gr.update()
+                return gr.update(), gr.update(), _conv_list_html(conversations, current_cid), gr.update(), gr.update()
 
             if action == "select":
                 _set_view(request, cid)
                 history = _history_from_messages(conv_storage.get_messages(cid))
-                if cid in _view(request)["pending"]:
+                is_pending = cid in _view(request)["pending"]
+                if is_pending:
                     history.append({"role": "assistant", "content": TYPING_HTML})
-                return history, cid, _conv_list_html(conversations, cid), gr.update(value=None, interactive=False)
+                return history, cid, _conv_list_html(conversations, cid), gr.update(value=None, interactive=False), gr.update(interactive=not is_pending)
 
             if action == "rename":
                 title = str(payload.get("title") or "").strip()
                 if title and conv_storage.rename_conversation(cid, title):
                     gr.Info("Discussion renommée.")
-                return gr.update(), gr.update(), _conv_list_html(_owned_conversations(user), current_cid), gr.update()
+                return gr.update(), gr.update(), _conv_list_html(_owned_conversations(user), current_cid), gr.update(), gr.update()
 
             if action == "delete":
                 conv_storage.delete_conversation(cid)
@@ -2328,15 +2382,15 @@ def build_app():
                 remaining = _owned_conversations(user)
                 if cid == current_cid:
                     _set_view(request, None)
-                    return [], None, _conv_list_html(remaining), gr.update(value=None, interactive=False)
-                return gr.update(), gr.update(), _conv_list_html(remaining, current_cid), gr.update()
+                    return [], None, _conv_list_html(remaining), gr.update(value=None, interactive=False), gr.update(interactive=True)
+                return gr.update(), gr.update(), _conv_list_html(remaining, current_cid), gr.update(), gr.update()
 
             return no_change
 
         conv_action_btn.click(
             do_conv_action,
             inputs=[conv_action_input, session_user, current_conv_id],
-            outputs=[chatbot, current_conv_id, conv_list_html, csv_download_btn],
+            outputs=[chatbot, current_conv_id, conv_list_html, csv_download_btn, chat_input],
             show_progress="hidden",
         )
 

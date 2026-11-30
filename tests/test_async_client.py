@@ -71,8 +71,12 @@ async def test_generate_raises_connection_error_when_server_down():
     # Le port est libéré : plus rien n'écoute dessus.
     client = AsyncOllamaClient(base_url=f"http://127.0.0.1:{port}", timeout_s=2)
 
-    with pytest.raises(OllamaConnectionError):
+    with pytest.raises(OllamaConnectionError) as exc_info:
         await client.generate("x")
+    msg = str(exc_info.value)
+    assert "127.0.0.1" not in msg
+    assert str(port) not in msg
+    assert "http://" not in msg
 
 
 async def test_calls_do_not_block_each_other(fake_ollama):
