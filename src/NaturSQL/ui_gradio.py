@@ -1012,42 +1012,7 @@ body.nsql-hide-sql #conv-chat .nsql-check-note { display: none !important; }
     font-size: 20px !important;
     font-weight: 600 !important;
     color: #111827 !important;
-    margin: 0 0 8px 0 !important;
-}
-.tips-accordion {
-    text-align: left !important;
-    margin-top: 14px !important;
-    border: 1px solid #e5e7eb !important;
-    border-radius: 8px !important;
-    background: #f9fafb !important;
-    overflow: hidden !important;
-}
-.tips-summary {
-    font-size: 13px !important;
-    font-weight: 600 !important;
-    color: #374151 !important;
-    padding: 10px 14px !important;
-    cursor: pointer !important;
-    user-select: none !important;
-    outline: none !important;
-}
-.tips-summary:hover {
-    background: #f3f4f6 !important;
-}
-.tips-content {
-    padding: 12px 16px !important;
-    font-size: 13px !important;
-    color: #4b5563 !important;
-    line-height: 1.6 !important;
-    border-top: 1px solid #e5e7eb !important;
-    background: #ffffff !important;
-}
-.tips-content ul {
     margin: 0 !important;
-    padding-left: 20px !important;
-}
-.tips-content li {
-    margin-bottom: 6px !important;
 }
 .chat-toolbar {
     display: flex !important;
@@ -1330,36 +1295,13 @@ def _status_badges_html() -> str:
     )
 
 
-def _welcome_banner_html(user=None, include_tips=True) -> str:
-    """Return welcome box without emoji (kept for test compatibility)."""
+def _welcome_banner_html(user=None) -> str:
+    """Message d'accueil affiché dans le chat vide."""
     prenom = getattr(user, "prenom", "") if user else ""
     prenom_str = html.escape(prenom.strip()) if prenom else "Utilisateur"
-    tips_block = ""
-    if include_tips:
-        tips_block = (
-            '    <details class="tips-accordion">\n'
-            '        <summary class="tips-summary">Conseils de formulation</summary>\n'
-            '        <div class="tips-content">\n'
-            '            <ul>\n'
-            '                <li><strong>Précisez les intitulés :</strong> indiquez le nom complet du cours ou de la matière (ex. Qualité de développement).</li>\n'
-            '                <li><strong>Spécifiez le type de séance :</strong> ciblez les cours magistraux (CM), travaux dirigés (TD) ou travaux pratiques (TP).</li>\n'
-            '                <li><strong>Évitez les abréviations :</strong> formulez clairement votre demande pour obtenir une réponse précise.</li>\n'
-            '                <li><strong>Exemples de questions :</strong>\n'
-            '                    <ul>\n'
-            '                        <li>Quels enseignants donnent des TP dans le cours Qualité de développement ?</li>\n'
-            '                        <li>Quel est le volume d\'heures de cours magistraux dispensé par enseignant ?</li>\n'
-            '                        <li>Quelles sont les matières dispensées au semestre 1 ?</li>\n'
-            '                        <li>Donne-moi la liste des enseignants vacataires.</li>\n'
-            '                    </ul>\n'
-            '                </li>\n'
-            '            </ul>\n'
-            '        </div>\n'
-            '    </details>\n'
-        )
     return (
         '<div class="welcome-box">\n'
         f'    <h2 class="welcome-title">Bienvenue {prenom_str}</h2>\n'
-        f'{tips_block}'
         '</div>'
     )
 
