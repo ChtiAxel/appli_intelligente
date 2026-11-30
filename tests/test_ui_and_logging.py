@@ -239,7 +239,8 @@ class UiAndLoggingTests(unittest.TestCase):
         welcome = _welcome_banner_html(user)
         self.assertIn("Bienvenue Alice", welcome)
         self.assertNotIn("que souhaitez-vous analyser", welcome)
-        self.assertIn("Conseils de formulation", welcome)
+        self.assertNotIn("Conseils de formulation", welcome)
+        self.assertNotIn("tips-accordion", welcome)
         self.assertNotIn("🟢", welcome)
         self.assertNotIn("💡", welcome)
 
