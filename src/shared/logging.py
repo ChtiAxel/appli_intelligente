@@ -21,3 +21,6 @@ def configure_logging() -> None:
         format="%(asctime)s %(levelname)s %(name)s : %(message)s",
         stream=sys.stdout,
     )
+    # Gradio utilise httpx en interne : on ne garde que ses avertissements et erreurs.
+    for noisy in ("httpx", "httpx2", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
