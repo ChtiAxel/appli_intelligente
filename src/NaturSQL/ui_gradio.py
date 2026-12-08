@@ -3,10 +3,12 @@
 from __future__ import annotations
 import os
 import base64
+import re
+import time
 import gradio as gr
 from .service.auth import AuthService
-from .storage.conversations import ConversationStorage
-from .service.core import ask_database
+from .storage.conversations import ConversationStorage, ConversationUsage, Message
+from .service.core import QueryMetrics, ask_database_with_metrics
 
 def load_markdown(filename: str) -> str:
     candidates = [
@@ -270,6 +272,24 @@ footer.svelte-17lrt0r, footer.svelte-1rjryqp, footer {
     min-width: 0 !important;
     text-align: left !important;
 }
+#conv-metrics-bar {
+    background: #f9fafb;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+}
+.conv-metrics-content {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: center;
+    font-size: 13px;
+    color: #374151;
+}
+.conv-metrics-content strong {
+    color: #111827;
+}
 """
 
 theme = gr.themes.Default(
@@ -295,6 +315,160 @@ def _status_html(message: str, ok: bool) -> str:
         return ""
     css_class = "status-msg ok" if ok else "status-msg error"
     return f'<div class="{css_class}">{message}</div>'
+
+
+def _format_duration_ms(duration_ms: float | None) -> str:
+    if duration_ms is None:
+        return "indisponible"
+    if duration_ms < 1000.0:
+        return f"{round(duration_ms)} ms"
+    return f"{duration_ms / 1000.0:.2f} s"
+
+
+def _format_int(value: int) -> str:
+    return f"{value:,}".replace(",", " ")
+
+
+def _format_query_metrics_md(metrics: QueryMetrics) -> str:
+    temps_str = _format_duration_ms(metrics.total_duration_ms)
+    tokens_str = (
+        _format_int(metrics.total_tokens) if metrics.tokens_available else "indisponible"
+    )
+    return f"---\n**Temps :** {temps_str} &nbsp;|&nbsp; **Tokens :** {tokens_str}"
+
+
+def _format_stored_message_metrics_md(msg: Message) -> str:
+    if (
+        msg.duration_ms is None
+        and msg.prompt_tokens is None
+        and msg.completion_tokens is None
+        and msg.total_tokens is None
+    ):
+        return ""
+    tokens_available = (
+        msg.prompt_tokens is not None
+        or msg.completion_tokens is not None
+        or msg.total_tokens is not None
+    )
+    prompt_tok = msg.prompt_tokens or 0
+    comp_tok = msg.completion_tokens or 0
+    total_tok = msg.total_tokens if msg.total_tokens is not None else (prompt_tok + comp_tok)
+    temps_str = _format_duration_ms(msg.duration_ms)
+    tokens_str = _format_int(total_tok) if tokens_available else "indisponible"
+    return f"---\n**Temps :** {temps_str} &nbsp;|&nbsp; **Tokens :** {tokens_str}"
+
+
+_LEGACY_METRICS_FOOTER_RE = re.compile(
+    r"\n*---\n(?:⏱️\s*)?\*\*Temps :\*\*[^\n]*$"
+)
+
+
+def _format_history_message_content(msg: Message) -> str:
+    """Normalize legacy metrics footers in reloaded assistant messages."""
+    content = msg.content
+    if msg.role != "assistant":
+        return content
+
+    stored_footer = _format_stored_message_metrics_md(msg)
+    match = _LEGACY_METRICS_FOOTER_RE.search(content)
+    if match:
+        if stored_footer:
+            return _LEGACY_METRICS_FOOTER_RE.sub(f"\n\n{stored_footer}", content)
+        footer = match.group(0)
+        footer = footer.replace("⏱️ ", "").replace("🔢 ", "")
+        footer = re.sub(r"\s*\([^)]*\)", "", footer)
+        return f"{content[:match.start()]}{footer}"
+
+    if stored_footer and "**Temps :**" not in content:
+        return f"{content}\n\n{stored_footer}"
+    return content
+
+
+def _format_conversation_usage_html(usage: ConversationUsage | None) -> str:
+    if usage is None or (usage.request_count == 0 and usage.total_tokens == 0):
+        return (
+            '<div class="conv-metrics-content">'
+            "<span>Discussion : <strong>0</strong> requête</span>"
+            "<span>Tokens discussion : <strong>0</strong></span>"
+            "<span>Temps moyen : <strong>0 ms</strong></span>"
+            "</div>"
+        )
+    req_label = "requête" if usage.request_count <= 1 else "requêtes"
+    return (
+        '<div class="conv-metrics-content">'
+        f"<span>Discussion : <strong>{usage.request_count}</strong> {req_label}</span>"
+        f"<span>Tokens discussion : <strong>{_format_int(usage.total_tokens)}</strong></span>"
+        f"<span>Temps moyen : <strong>{_format_duration_ms(usage.average_duration_ms)}</strong></span>"
+        "</div>"
+    )
+
+
+def _format_bot_response(
+    sql: str | None,
+    results: list[dict] | None,
+    metrics: QueryMetrics | None = None,
+) -> str:
+    if not sql and not results:
+        base_msg = "Désolé, je n'ai pas pu comprendre la demande ou aucune donnée n'a été trouvée."
+        if metrics is not None:
+            return f"{base_msg}\n\n{_format_query_metrics_md(metrics)}"
+        return base_msg
+
+    md_parts = []
+    if sql:
+        lines = sql.strip().split("\n")
+        code_lines = [f"{i+1:>3} │ {line}" for i, line in enumerate(lines)]
+        md_parts.append(f"```sql\n{chr(10).join(code_lines)}\n```")
+
+    if results:
+        headers = list(results[0].keys())
+
+        # Filtrer les colonnes completement vides
+        active_headers = []
+        for h in headers:
+            if any(row.get(h) is not None and str(row.get(h)).strip() != "" for row in results):
+                active_headers.append(h)
+
+        if not active_headers:
+            active_headers = headers
+
+        display_headers = [h.replace("_", " ").title() for h in active_headers]
+
+        if len(active_headers) == 1:
+            # Affichage en liste à puces si une seule colonne
+            md_parts.append(f"**{display_headers[0]} :**\n")
+            for i, row in enumerate(results):
+                if i >= 50:
+                    md_parts.append(f"\n*... {len(results)-50} résultats supplémentaires masqués ...*")
+                    break
+                val = row.get(active_headers[0])
+                val_str = str(val) if val is not None and str(val).strip() != "" else "-"
+                md_parts.append(f"- {val_str}")
+        else:
+            # Affichage en tableau Markdown (doit être joint par des sauts de ligne simples)
+            table_lines = []
+            table_lines.append("| " + " | ".join(display_headers) + " |")
+            table_lines.append("|" + "|".join(["---"] * len(active_headers)) + "|")
+            for i, row in enumerate(results):
+                if i >= 50:
+                    table_lines.append(f"*... {len(results)-50} résultats supplémentaires masqués ...*")
+                    break
+                r_str = []
+                for h in active_headers:
+                    val = row.get(h)
+                    if val is None or str(val).strip() == "" or str(val) == "None":
+                        r_str.append("-")
+                    else:
+                        r_str.append(str(val).replace("|", "\\|"))  # Echapement des pipes
+                table_lines.append("| " + " | ".join(r_str) + " |")
+            md_parts.append("\n".join(table_lines))
+    else:
+        md_parts.append("\n*Aucun résultat trouvé.*")
+
+    if metrics is not None:
+        md_parts.append(_format_query_metrics_md(metrics))
+
+    return "\n\n".join(md_parts)
 
 def build_app():
     auth_service = AuthService()
@@ -394,6 +568,10 @@ def build_app():
                         go_to_profile_btn = gr.Button("Profil", elem_classes=["profile-link-btn"])
 
                 with gr.Column(elem_id="conv-main"):
+                    conv_metrics_html = gr.HTML(
+                        _format_conversation_usage_html(None),
+                        elem_id="conv-metrics-bar",
+                    )
                     chatbot = gr.Chatbot(
                         elem_id="conv-chat",
                         show_label=False,
@@ -490,7 +668,7 @@ def build_app():
                 return (
                     gr.update(), gr.update(visible=True), gr.update(visible=False), gr.update(visible=False),
                     gr.update(visible=False), _status_html(result.message, ok=False), "", "",
-                    [], gr.update(choices=[]), {}, None, ""
+                    [], gr.update(choices=[]), {}, None, "", _format_conversation_usage_html(None)
                 )
             user = result.user
             gr.Info(result.message)
@@ -503,7 +681,8 @@ def build_app():
             return (
                 user, gr.update(visible=False), gr.update(visible=False), gr.update(visible=False),
                 gr.update(visible=True), "", _profile_card_md(user), _status_html(result.message, ok=True),
-                [], gr.update(choices=choices, value=None), conv_map, None, sidebar_user_html_str
+                [], gr.update(choices=choices, value=None), conv_map, None, sidebar_user_html_str,
+                _format_conversation_usage_html(None)
             )
 
         signin_button.click(
@@ -512,7 +691,7 @@ def build_app():
             outputs=[
                 session_user, signin_page, signup_page, profile_page, conversation_page,
                 signin_status, profile_info, profile_status,
-                chatbot, conv_radio, conv_id_map, current_conv_id, sidebar_user_html
+                chatbot, conv_radio, conv_id_map, current_conv_id, sidebar_user_html, conv_metrics_html
             ]
         )
 
@@ -558,7 +737,7 @@ def build_app():
             return (
                 None, gr.update(visible=True), gr.update(visible=False), gr.update(visible=False), "", "", "",
                 gr.update(visible=False), gr.update(visible=True), gr.update(visible=False), "",
-                [], gr.update(choices=[]), {}, None, ""
+                [], gr.update(choices=[]), {}, None, "", _format_conversation_usage_html(None)
             )
 
         disconnect_button.click(
@@ -566,7 +745,7 @@ def build_app():
             outputs=[
                 session_user, signin_page, profile_page, conversation_page, signin_first_name, signin_last_name, signin_password,
                 profile_edit_form, edit_profile_button, save_profile_button, profile_status,
-                chatbot, conv_radio, conv_id_map, current_conv_id, sidebar_user_html
+                chatbot, conv_radio, conv_id_map, current_conv_id, sidebar_user_html, conv_metrics_html
             ]
         )
 
@@ -607,63 +786,6 @@ def build_app():
         )
         # -------------------- Conversation: Core Chat Logic -------------------
 
-        def _format_bot_response(sql: str | None, results: list[dict] | None) -> str:
-            if not sql and not results:
-                return "Désolé, je n'ai pas pu comprendre la demande ou aucune donnée n'a été trouvée."
-            
-            md_parts = []
-            if sql:
-                lines = sql.strip().split("\n")
-                code_lines = [f"{i+1:>3} │ {line}" for i, line in enumerate(lines)]
-                md_parts.append(f"```sql\n{chr(10).join(code_lines)}\n```")
-            
-            if results:
-                headers = list(results[0].keys())
-                
-                # Filtrer les colonnes completement vides
-                active_headers = []
-                for h in headers:
-                    if any(row.get(h) is not None and str(row.get(h)).strip() != "" for row in results):
-                        active_headers.append(h)
-                
-                if not active_headers:
-                    active_headers = headers
-                    
-                display_headers = [h.replace("_", " ").title() for h in active_headers]
-                
-                if len(active_headers) == 1:
-                    # Affichage en liste à puces si une seule colonne
-                    md_parts.append(f"**{display_headers[0]} :**\n")
-                    for i, row in enumerate(results):
-                        if i >= 50:
-                            md_parts.append(f"\n*... {len(results)-50} résultats supplémentaires masqués ...*")
-                            break
-                        val = row.get(active_headers[0])
-                        val_str = str(val) if val is not None and str(val).strip() != "" else "-"
-                        md_parts.append(f"- {val_str}")
-                else:
-                    # Affichage en tableau Markdown (doit être joint par des sauts de ligne simples)
-                    table_lines = []
-                    table_lines.append("| " + " | ".join(display_headers) + " |")
-                    table_lines.append("|" + "|".join(["---"] * len(active_headers)) + "|")
-                    for i, row in enumerate(results):
-                        if i >= 50:
-                            table_lines.append(f"*... {len(results)-50} résultats supplémentaires masqués ...*")
-                            break
-                        r_str = []
-                        for h in active_headers:
-                            val = row.get(h)
-                            if val is None or str(val).strip() == "" or str(val) == "None":
-                                r_str.append("-")
-                            else:
-                                r_str.append(str(val).replace("|", "\\|")) # Echapement des pipes
-                        table_lines.append("| " + " | ".join(r_str) + " |")
-                    md_parts.append("\n".join(table_lines))
-            else:
-                md_parts.append("\n*Aucun résultat trouvé.*")
-                
-            return "\n\n".join(md_parts)
-
         def add_user_msg(message, history):
             """Step 1: show user message immediately."""
             if not message:
@@ -671,9 +793,9 @@ def build_app():
             return "", history + [{"role": "user", "content": message}]
 
         def bot_respond(user, history, current_cid, cid_map):
-            """Step 2: generate answer and save."""
+            """Step 2: generate answer, record timing/token metrics, and save."""
             if not user or not history:
-                yield history, current_cid, gr.update(), cid_map
+                yield history, current_cid, gr.update(), cid_map, gr.update()
                 return
 
             raw_msg = history[-1]["content"]
@@ -692,13 +814,39 @@ def build_app():
             else:
                 conv_storage.add_message(current_cid, "user", user_msg)
 
+            req_start = time.perf_counter()
             try:
-                sql_str, results = ask_database(user_msg)
-                bot_md = _format_bot_response(sql_str, results)
-                conv_storage.add_message(current_cid, "assistant", bot_md, sql_str)
+                query_res = ask_database_with_metrics(user_msg)
+                bot_md = _format_bot_response(
+                    query_res.sql,
+                    query_res.rows,
+                    metrics=query_res.metrics,
+                )
+                m = query_res.metrics
+                conv_storage.add_message(
+                    current_cid,
+                    "assistant",
+                    bot_md,
+                    query_res.sql,
+                    duration_ms=m.total_duration_ms,
+                    llm_duration_ms=m.llm_duration_ms,
+                    sql_duration_ms=m.sql_duration_ms,
+                    prompt_tokens=m.prompt_tokens if m.tokens_available else None,
+                    completion_tokens=m.completion_tokens if m.tokens_available else None,
+                    total_tokens=m.total_tokens if m.tokens_available else None,
+                )
             except Exception as e:
-                bot_md = f"**Erreur :** {str(e)}"
-                conv_storage.add_message(current_cid, "assistant", bot_md)
+                err_duration_ms = (time.perf_counter() - req_start) * 1000.0
+                bot_md = (
+                    f"**Erreur :** {str(e)}\n\n"
+                    f"---\n**Temps :** {_format_duration_ms(err_duration_ms)}"
+                )
+                conv_storage.add_message(
+                    current_cid,
+                    "assistant",
+                    bot_md,
+                    duration_ms=err_duration_ms,
+                )
 
             history.append({"role": "assistant", "content": bot_md})
 
@@ -711,7 +859,14 @@ def build_app():
                     selected_label = lbl
                     break
 
-            yield history, current_cid, gr.update(choices=choices, value=selected_label), new_map
+            usage = conv_storage.get_conversation_usage(current_cid)
+            yield (
+                history,
+                current_cid,
+                gr.update(choices=choices, value=selected_label),
+                new_map,
+                _format_conversation_usage_html(usage),
+            )
 
         # Wire up chat submit
         chat_input.submit(
@@ -721,7 +876,7 @@ def build_app():
         ).then(
             bot_respond,
             inputs=[session_user, chatbot, current_conv_id, conv_id_map],
-            outputs=[chatbot, current_conv_id, conv_radio, conv_id_map]
+            outputs=[chatbot, current_conv_id, conv_radio, conv_id_map, conv_metrics_html]
         )
         send_btn.click(
             add_user_msg,
@@ -730,34 +885,39 @@ def build_app():
         ).then(
             bot_respond,
             inputs=[session_user, chatbot, current_conv_id, conv_id_map],
-            outputs=[chatbot, current_conv_id, conv_radio, conv_id_map]
+            outputs=[chatbot, current_conv_id, conv_radio, conv_id_map, conv_metrics_html]
         )
 
         def do_new_conversation(user):
+            empty_metrics_html = _format_conversation_usage_html(None)
             if not user:
-                return [], None, gr.update()
+                return [], None, gr.update(), empty_metrics_html
             conversations = conv_storage.list_conversations(user.nom_util)
             choices, _ = _build_conv_choices(conversations)
-            return [], None, gr.update(choices=choices, value=None)
+            return [], None, gr.update(choices=choices, value=None), empty_metrics_html
 
         new_chat_btn.click(
             do_new_conversation,
             inputs=[session_user],
-            outputs=[chatbot, current_conv_id, conv_radio]
+            outputs=[chatbot, current_conv_id, conv_radio, conv_metrics_html]
         )
 
         def do_load_conversation(label, cmap):
             if not label or label not in cmap:
-                return [], None
+                return [], None, _format_conversation_usage_html(None)
             cid = cmap[label]
             messages = conv_storage.get_messages(cid)
-            history = [{"role": m.role, "content": m.content} for m in messages]
-            return history, cid
+            history = [
+                {"role": m.role, "content": _format_history_message_content(m)}
+                for m in messages
+            ]
+            usage = conv_storage.get_conversation_usage(cid)
+            return history, cid, _format_conversation_usage_html(usage)
 
         conv_radio.change(
             do_load_conversation,
             inputs=[conv_radio, conv_id_map],
-            outputs=[chatbot, current_conv_id]
+            outputs=[chatbot, current_conv_id, conv_metrics_html]
         )
 
         def do_search_conversations(query, user, cmap):
