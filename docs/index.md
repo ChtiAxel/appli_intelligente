@@ -1,7 +1,7 @@
 # NaturSQL : Assistant Intelligent de Données Pédagogiques
 
 <div align="center">
-  <img src="assets/logo.png" alt="Logo NaturSQL" width="120" style="margin-bottom: 15px;" />
+  <img src="assets/logo.png" alt="Logo NaturSQL" width="120" class="off-glb" style="margin-bottom: 15px;" />
   <p><em>Interrogez vos maquettes, services enseignants et prérequis en français naturel.</em></p>
 </div>
 

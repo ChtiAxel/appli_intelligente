@@ -1,6 +1,8 @@
 site_name: NaturSQL - Documentation
+site_url: https://chtiaxel.github.io/appli_intelligente/
 site_description: Documentation utilisateur et technique du projet NaturSQL
 site_author: Axel NAVE, Raphael DEROO, Rémy RAMPELBERGHE, Noa GAILLARD
+copyright: © 2026 NaturSQL - IUT Littoral Côte d'Opale (BUT Informatique)
 repo_url: https://github.com/ChtiAxel/appli_intelligente
 repo_name: ChtiAxel/appli_intelligente
 
@@ -14,6 +16,7 @@ theme:
     - navigation.sections
     - navigation.expand
     - navigation.top
+    - navigation.footer
     - search.suggest
     - search.highlight
     - content.code.copy
@@ -64,3 +67,30 @@ markdown_extensions:
       anchor_linenums: true
   - tables
   - attr_list
+
+plugins:
+  - search:
+      lang: fr
+  - glightbox:
+      touchNavigation: true
+      loop: false
+      effect: zoom
+      slide_effect: slide
+      width: 100%
+      height: auto
+      zoomable: true
+      draggable: true
+      skip_classes:
+        - off-glb
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/ChtiAxel/appli_intelligente
+      name: Dépôt GitHub NaturSQL
+    - icon: fontawesome/solid/file-pdf
+      link: https://chtiaxel.github.io/appli_intelligente/assets/MANUEL_UTILISATEUR.pdf
+      name: Télécharger le Manuel Utilisateur (PDF)
+    - icon: fontawesome/solid/envelope
+      link: mailto:support-pedagogie@iut-calais.fr
+      name: Contacter le support pédagogique
