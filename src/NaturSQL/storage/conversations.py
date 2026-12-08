@@ -185,6 +185,53 @@ class ConversationStorage:
                 )
             except Exception:
                 pass
+            # Règles retenues à partir des corrections validées par les utilisateurs.
+            # Volontairement indépendantes des conversations (et des comptes) : elles
+            # survivent à la suppression d'une discussion, d'un historique ou d'un compte.
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS learned_rules (
+                    id               INT AUTO_INCREMENT PRIMARY KEY,
+                    rule_text        VARCHAR(500) NOT NULL,
+                    source_question  VARCHAR(500) NULL,
+                    created_at       TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+
+    # --- Règles apprises (corrections validées) ----------------------------------
+
+    RULE_MAX_CHARS = 300
+    QUESTION_MAX_CHARS = 200
+
+    @staticmethod
+    def _one_line(text: Optional[str], limit: int) -> str:
+        return " ".join((text or "").split())[:limit]
+
+    def add_learned_rule(self, rule_text: str, source_question: Optional[str] = None) -> bool:
+        """Enregistre une règle ; renvoie False si elle est vide ou déjà connue."""
+        rule = self._one_line(rule_text, self.RULE_MAX_CHARS)
+        if not rule:
+            return False
+        question = self._one_line(source_question, self.QUESTION_MAX_CHARS) or None
+        with db.transaction() as cursor:
+            cursor.execute("SELECT id FROM learned_rules WHERE LOWER(rule_text) = LOWER(%s) LIMIT 1", (rule,))
+            if cursor.fetchone():
+                return False
+            cursor.execute(
+                "INSERT INTO learned_rules (rule_text, source_question) VALUES (%s, %s)",
+                (rule, question),
+            )
+        return True
+
+    def list_learned_rules(self, limit: int = 20) -> list[tuple[str, Optional[str]]]:
+        """Les règles les plus récentes, sous la forme (règle, question d'origine)."""
+        with db.transaction() as cursor:
+            cursor.execute(
+                "SELECT rule_text, source_question FROM learned_rules ORDER BY id DESC LIMIT %s",
+                (int(limit),),
+            )
+            return [(row["rule_text"], row["source_question"]) for row in cursor.fetchall()]
 
     def create_conversation(
         self, nom_util: str, title: str = "Nouvelle conversation"

@@ -29,6 +29,7 @@ from .service.core import (
     VERIFICATION_UNAVAILABLE,
     ask_database_checked,
     ask_database_correction_with_metrics,
+    stage_reporter,
     summarize_and_verify,
 )
 from .service.monitoring import get_system_status
@@ -113,6 +114,30 @@ function() {
             requestAnimationFrame(() => { eyeScheduled = false; addEyeButtons(); });
         }).observe(document.body, {childList: true, subtree: true});
         addEyeButtons();
+    }
+
+    // --- Indicateur de réponse en cours : temps écoulé depuis l'apparition du message ---
+    // Le chrono compte depuis l'apparition de l'indicateur et continue quand l'étape (donc le
+    // texte) est remplacée par le serveur ; il repart de zéro seulement quand l'indicateur disparaît.
+    if (!window.__nsqlTypingTimer) {
+        window.__nsqlTypingTimer = true;
+        let waitStart = null;
+        const tickTimer = () => {
+            const timers = document.querySelectorAll('.typing-timer');
+            if (!timers.length) { waitStart = null; return; }
+            if (waitStart === null) waitStart = Date.now();
+            const s = Math.floor((Date.now() - waitStart) / 1000);
+            const text = s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0') + ' s';
+            timers.forEach((el) => { if (el.textContent !== text) el.textContent = text; });
+        };
+        setInterval(tickTimer, 250);
+        // Mise à jour immédiate quand le serveur remplace le message (changement d'étape).
+        let tickScheduled = false;
+        new MutationObserver(() => {
+            if (tickScheduled) return;
+            tickScheduled = true;
+            requestAnimationFrame(() => { tickScheduled = false; tickTimer(); });
+        }).observe(document.body, {childList: true, subtree: true, characterData: true});
     }
 
     // --- Historique des conversations : clic, menu « ⋯ », renommage, suppression ---
@@ -669,25 +694,45 @@ body.nsql-sidebar-hidden #conv-sidebar {
 body.nsql-hide-sql #conv-chat .code_wrap:has(code.language-sql) { display: none !important; }
 /* … et les confirmations « Requête contrôlée » / « Réponse vérifiée » (pas les avertissements) */
 body.nsql-hide-sql #conv-chat .nsql-check-note { display: none !important; }
-/* Indicateur « l'IA rédige sa réponse » (message temporaire) */
+/* Indicateur « l'IA rédige sa réponse » (message temporaire) : texte, barre et temps écoulé */
 .typing-indicator {
-    display: inline-flex;
-    gap: 4px;
+    display: flex;
     align-items: center;
+    gap: 12px;
+    min-width: 340px;
+    max-width: 100%;
     padding: 4px 2px;
+    font-size: 13px;
+    color: #6b7280;
 }
-.typing-indicator span {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: #9ca3af;
-    animation: nsql-typing 1.2s infinite ease-in-out;
+.typing-indicator .typing-label { white-space: nowrap; }
+.typing-indicator .typing-bar {
+    position: relative;
+    flex: 1 1 80px;
+    height: 4px;
+    min-width: 40px;
+    border-radius: 9999px;
+    background: #e5e7eb;
+    overflow: hidden;
 }
-.typing-indicator span:nth-child(2) { animation-delay: 0.2s; }
-.typing-indicator span:nth-child(3) { animation-delay: 0.4s; }
-@keyframes nsql-typing {
-    0%, 80%, 100% { opacity: 0.3; transform: translateY(0); }
-    40% { opacity: 1; transform: translateY(-3px); }
+.typing-indicator .typing-bar::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 40%;
+    border-radius: 9999px;
+    background: #374151;
+    animation: nsql-loading-bar 1.4s infinite ease-in-out;
+}
+.typing-indicator .typing-timer {
+    min-width: 34px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+@keyframes nsql-loading-bar {
+    0% { left: -40%; }
+    100% { left: 100%; }
 }
 /* Message de bienvenue (placeholder du Chatbot quand la discussion est vide) */
 #conv-chat .placeholder-content, #conv-chat .placeholder {
@@ -1562,7 +1607,94 @@ def _format_bot_response(
 # Message temporaire affiché pendant la génération d'une réponse. Il fait partie
 # de l'historique affiché (et non de l'état de chargement Gradio) : aucun autre
 # événement ne peut donc l'effacer avant l'arrivée de la réponse.
-TYPING_HTML = '<div class="typing-indicator" aria-label="Réponse en cours"><span></span><span></span><span></span></div>'
+def _typing_html(label: str = "Réflexion en cours") -> str:
+    """Indicateur de réponse en cours : étape actuelle, barre et temps écoulé.
+
+    Le chrono est laissé vide : le script de la page le remplit, et il continue sans
+    repartir de zéro quand le serveur remplace le message pour changer d'étape.
+    """
+    return (
+        '<div class="typing-indicator" role="status" aria-label="Réponse en cours">'
+        f'<span class="typing-label">{html.escape(label)}</span>'
+        '<span class="typing-bar"></span>'
+        '<span class="typing-timer"></span>'
+        '</div>'
+    )
+
+
+TYPING_HTML = _typing_html()
+
+
+CORRECTION_PREFIX = "[Correction demandée] :"
+
+
+def _correction_rule_from_messages(messages, index) -> tuple[str, Optional[str]] | None:
+    """Règle déduite d'une réponse corrigée que l'utilisateur vient de juger bonne.
+
+    `index` est la position de la réponse « J'aime » dans la discussion. Si le message
+    juste avant est une demande de correction, on renvoie (remarque de l'utilisateur,
+    question d'origine) ; sinon None (réponse ordinaire : rien à retenir).
+    """
+    if isinstance(index, (list, tuple)):
+        index = index[0] if index else None
+    if not isinstance(index, int) or not 1 <= index < len(messages):
+        return None
+    liked, previous = messages[index], messages[index - 1]
+    if liked.role != "assistant" or previous.role != "user":
+        return None
+    content = previous.content or ""
+    if not content.startswith(CORRECTION_PREFIX):
+        return None
+    remark = content[len(CORRECTION_PREFIX):].strip()
+    if not remark:
+        return None
+    question = None
+    for earlier in reversed(messages[: index - 1]):
+        if earlier.role == "user" and not (earlier.content or "").startswith(CORRECTION_PREFIX):
+            question = earlier.content
+            break
+    return remark, question
+
+
+def _learn_from_liked_correction(storage, conversation_id: int, index) -> bool:
+    """Retient la correction pour les prochaines questions ; True si une nouvelle règle est enregistrée."""
+    try:
+        found = _correction_rule_from_messages(storage.get_messages(conversation_id), index)
+        if found is None:
+            return False
+        remark, question = found
+        return bool(storage.add_learned_rule(remark, question))
+    except Exception:
+        logger.warning("Correction non retenue (conv=%s)", conversation_id, exc_info=True)
+        return False
+
+
+async def _run_with_stages(coro, box: list, show):
+    """Exécute `coro` et, à chaque étape signalée par le pipeline, produit `show(étape)`.
+
+    Générateur asynchrone : l'appelant relaie chaque mise à jour à l'écran, puis lit le
+    résultat dans `box[0]`. Les étapes sont des textes fixes : aucun appel à l'IA en plus.
+    """
+    queue: asyncio.Queue = asyncio.Queue()
+
+    async def runner():
+        stage_reporter.set(queue.put_nowait)  # propre à cette tâche : rien ne fuit ailleurs
+        return await coro
+
+    task = asyncio.ensure_future(runner())
+    try:
+        while True:
+            getter = asyncio.ensure_future(queue.get())
+            await asyncio.wait({task, getter}, return_when=asyncio.FIRST_COMPLETED)
+            if getter.done():
+                yield show(getter.result())
+                continue
+            getter.cancel()
+            break
+        box.append(task.result())
+    finally:
+        if not task.done():
+            task.cancel()
 
 
 def _is_typing(message: Any) -> bool:
@@ -2278,6 +2410,14 @@ def build_app():
                 await asyncio.to_thread(conv_storage.add_message, cid, "user", user_msg)
 
             csv_file = None
+
+            def show_stage(label):
+                """Écran de chargement avec l'étape en cours (seulement si on regarde cette discussion)."""
+                if not (view["token"] == token or view["cid"] == cid):
+                    return gr.update(), gr.update(), gr.update(), gr.update(), gr.update()
+                typing = {"role": "assistant", "content": _typing_html(label)}
+                return base + [typing], gr.update(), gr.update(), gr.update(), gr.update()
+
             try:
                 if ollama_offline_exc is not None:
                     raise ollama_offline_exc
@@ -2285,25 +2425,36 @@ def build_app():
                 last_user, last_assistant = (None, None)
                 sql_check = None  # contrôle A/B : seulement pour une question normale
                 metrics = None
+                box: list = []
                 if is_correction and cid:
                     feedback_text = user_msg.replace("[Correction demandée] :", "").strip()
                     last_user, last_assistant = await asyncio.to_thread(conv_storage.get_last_exchange, cid)
                     if last_user and last_assistant and last_assistant.sql_generated:
-                        query_result = await ask_database_correction_with_metrics(
-                            question=last_user.content,
-                            previous_sql=last_assistant.sql_generated,
-                            feedback=feedback_text,
-                        )
+                        async for update in _run_with_stages(
+                            ask_database_correction_with_metrics(
+                                question=last_user.content,
+                                previous_sql=last_assistant.sql_generated,
+                                feedback=feedback_text,
+                            ),
+                            box,
+                            show_stage,
+                        ):
+                            yield update
+                        query_result = box[0]
                         sql_str, results = query_result.sql, query_result.rows
                         metrics = query_result.metrics
                     else:
-                        sql_check = await ask_database_checked(user_msg)
+                        async for update in _run_with_stages(ask_database_checked(user_msg), box, show_stage):
+                            yield update
+                        sql_check = box[0]
                         sql_str, results = sql_check.sql, sql_check.rows
                         metrics = sql_check.metrics
                 else:
                     # Deux requêtes indépendantes (A : structure seule, B : avec valeurs réelles),
                     # comparaison des résultats, arbitrage si désaccord. Lecture seule stricte.
-                    sql_check = await ask_database_checked(user_msg)
+                    async for update in _run_with_stages(ask_database_checked(user_msg), box, show_stage):
+                        yield update
+                    sql_check = box[0]
                     sql_str, results = sql_check.sql, sql_check.rows
                     metrics = sql_check.metrics
 
@@ -2315,7 +2466,12 @@ def build_app():
                         if (is_correction and last_user)
                         else user_msg
                     )
-                    answer = await summarize_and_verify(eval_question, results, LLMClient())
+                    answer_box: list = []
+                    async for update in _run_with_stages(
+                        summarize_and_verify(eval_question, results, LLMClient()), answer_box, show_stage
+                    ):
+                        yield update
+                    answer = answer_box[0]
                     summary, verification = answer.summary, answer
                 except Exception:
                     # Preserve useful data even if the second Ollama call fails.
@@ -2411,7 +2567,12 @@ def build_app():
                 rating = 1 if is_liked else -1
                 conv_storage.add_feedback(conversation_id=current_cid, rating=rating)
             if is_liked:
-                gr.Info("Merci pour votre retour !")
+                if current_cid is not None and _learn_from_liked_correction(
+                    conv_storage, current_cid, getattr(like_data, "index", None)
+                ):
+                    gr.Info("Merci ! Votre correction sera prise en compte pour les prochaines questions.")
+                else:
+                    gr.Info("Merci pour votre retour !")
                 return gr.update(visible=False), gr.update(value="")
             else:
                 gr.Info("Précisez l'erreur dans l'encadré ci-dessous pour relancer une génération corrigée.")

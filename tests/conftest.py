@@ -49,3 +49,11 @@ async def fake_ollama():
         yield fake, str(server.make_url("")).rstrip("/")
     finally:
         await server.close()
+
+
+@pytest.fixture(autouse=True)
+def no_learned_rules(monkeypatch):
+    """Les tests ne lisent jamais les règles apprises dans une vraie base de données."""
+    from NaturSQL.service import core
+
+    monkeypatch.setattr(core, "fetch_learned_rules", lambda: [])
