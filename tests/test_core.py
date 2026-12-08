@@ -6,6 +6,12 @@ from NaturSQL.service import core
 
 
 class CoreTests(unittest.TestCase):
+    def setUp(self):
+        core.clear_schema_cache()
+
+    def tearDown(self):
+        core.clear_schema_cache()
+
     def test_validate_read_only_sql_accepts_select_and_with(self):
         self.assertEqual(core.validate_read_only_sql(" SELECT * FROM details; "), "SELECT * FROM details")
         self.assertEqual(core.validate_read_only_sql("WITH x AS (SELECT 1) SELECT * FROM x"), "WITH x AS (SELECT 1) SELECT * FROM x")

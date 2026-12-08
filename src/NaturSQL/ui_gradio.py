@@ -28,7 +28,7 @@ from .service.core import (
     VERIFICATION_OK,
     VERIFICATION_UNAVAILABLE,
     ask_database_checked,
-    ask_database_correction,
+    ask_database_correction_with_metrics,
     summarize_and_verify,
 )
 from .service.monitoring import get_system_status
@@ -823,6 +823,15 @@ body.nsql-hide-sql #conv-chat .nsql-check-note { display: none !important; }
     color: #9ca3af;
     padding: 8px 4px;
 }
+.conv-usage {
+    border-top: 1px solid #e5e7eb;
+    color: #6b7280;
+    font-size: 12px;
+    line-height: 1.7;
+    margin-top: 12px;
+    padding: 10px 4px 4px;
+}
+.conv-usage strong { color: #374151; }
 .conv-item {
     position: relative;
     display: flex;
@@ -1395,7 +1404,100 @@ def _sql_check_note(sql_check) -> str | None:
     return None
 
 
-def _format_bot_response(sql: str | None, results: list[dict] | None, simplified: bool = False, summary: str | None = None, verification=None, sql_check=None) -> str:
+def _format_duration_ms(duration_ms: float | None) -> str:
+    if duration_ms is None:
+        return "indisponible"
+    if duration_ms < 1000:
+        return f"{round(duration_ms):.0f} ms"
+    return f"{duration_ms / 1000:.2f} s"
+
+
+def _format_int(value: int) -> str:
+    return f"{value:,}".replace(",", " ")
+
+
+def _format_query_metrics_md(metrics) -> str:
+    tokens = _format_int(metrics.total_tokens) if metrics.tokens_available else "indisponible"
+    return (
+        f"---\n**Temps :** {_format_duration_ms(metrics.total_duration_ms)} "
+        f"&nbsp;|&nbsp; **Tokens :** {tokens}"
+    )
+
+
+def _format_stored_message_metrics_md(message) -> str | None:
+    if all(
+        value is None
+        for value in (
+            getattr(message, "duration_ms", None),
+            getattr(message, "prompt_tokens", None),
+            getattr(message, "completion_tokens", None),
+            getattr(message, "total_tokens", None),
+        )
+    ):
+        return None
+    duration_ms = getattr(message, "duration_ms", None)
+    total_tokens = getattr(message, "total_tokens", None)
+    tokens = (
+        _format_int(total_tokens)
+        if total_tokens is not None
+        else "indisponible"
+    )
+    return (
+        f"---\n**Temps :** {_format_duration_ms(duration_ms)} "
+        f"&nbsp;|&nbsp; **Tokens :** {tokens}"
+    )
+
+
+def _format_history_message_content(message) -> str:
+    content = message.content
+    if message.role != "assistant":
+        return content
+    divider = content.rfind("\n\n---\n")
+    if divider >= 0 and any(
+        marker in content[divider:]
+        for marker in ("⏱️", "🔢", "**Temps :**", "**Tokens :**")
+    ):
+        content = content[:divider]
+    content = _tag_check_notes(content)
+    if message.sql_generated and "```sql" not in content:
+        content = f"{_sql_block(message.sql_generated)}\n\n{content}"
+    metrics_md = _format_stored_message_metrics_md(message)
+    if metrics_md:
+        content = f"{content.rstrip()}\n\n{metrics_md}"
+    return content
+
+
+def _format_conversation_usage_html(usage) -> str:
+    total_tokens_value = getattr(usage, "total_tokens", 0)
+    request_count_value = getattr(usage, "request_count", 0)
+    total_duration_value = getattr(usage, "total_duration_ms", 0.0)
+    total_tokens = _format_int(total_tokens_value) if isinstance(total_tokens_value, int) else "0"
+    request_count = request_count_value if isinstance(request_count_value, int) else 0
+    total_duration = (
+        float(total_duration_value)
+        if isinstance(total_duration_value, (int, float))
+        else 0.0
+    )
+    average_duration = total_duration / request_count if request_count else 0.0
+    noun = "requête" if request_count == 1 else "requêtes"
+    return (
+        '<div class="conv-usage">'
+        f'Discussion : <strong>{request_count}</strong> {noun}<br>'
+        f'Tokens discussion : <strong>{total_tokens}</strong><br>'
+        f'Temps moyen : <strong>{_format_duration_ms(average_duration)}</strong>'
+        "</div>"
+    )
+
+
+def _format_bot_response(
+    sql: str | None,
+    results: list[dict] | None,
+    simplified: bool = False,
+    summary: str | None = None,
+    verification=None,
+    sql_check=None,
+    metrics=None,
+) -> str:
     """Format query, French synthesis, check notes and SQL results table into Markdown."""
     if not sql and not results:
         return "Desole, je n'ai pas pu comprendre la demande ou aucune donnee n'a ete trouvee."
@@ -1450,7 +1552,10 @@ def _format_bot_response(sql: str | None, results: list[dict] | None, simplified
         md_parts.append("\n".join(table_lines))
     else:
         md_parts.append("\n*Aucun resultat trouve.*")
-        
+
+    if metrics is not None:
+        md_parts.append(_format_query_metrics_md(metrics))
+
     return "\n\n".join(md_parts)
 
 
@@ -1490,16 +1595,14 @@ def _history_from_messages(messages) -> list[dict]:
     """
     history = []
     for m in messages:
-        content = m.content
-        if m.role == "assistant":
-            content = _tag_check_notes(content)  # anciens messages : lignes « ✔ » masquables
-            if m.sql_generated and "```sql" not in content:
-                content = f"{_sql_block(m.sql_generated)}\n\n{content}"
+        content = _format_history_message_content(m)
         history.append({"role": m.role, "content": content})
     return history
 
 
-def _conv_list_html(conversations, active_cid: Optional[int] = None) -> str:
+def _conv_list_html(
+    conversations, active_cid: Optional[int] = None, usage=None
+) -> str:
     """Liste HTML de l'historique, groupée par période, avec un menu « ⋯ » par discussion."""
     if not conversations:
         return '<div class="conv-empty">Aucune discussion pour le moment.</div>'
@@ -1522,6 +1625,8 @@ def _conv_list_html(conversations, active_cid: Optional[int] = None) -> str:
             '<button type="button" data-conv-action="delete" class="danger" role="menuitem">Supprimer</button>'
             '</div></div>'
         )
+    if active_cid is not None:
+        parts.append(_format_conversation_usage_html(usage))
     return "".join(parts)
 
 
@@ -2149,10 +2254,11 @@ def build_app():
                 view["pending"].add(cid)
                 await asyncio.to_thread(conv_storage.add_message, cid, "user", user_msg)
                 conversations = await asyncio.to_thread(_owned_conversations, user)
+                usage = await asyncio.to_thread(conv_storage.get_conversation_usage, cid)
                 yield (
                     gr.update(),
                     cid if view["cid"] == cid else gr.update(),
-                    _conv_list_html(conversations, view["cid"]),
+                    _conv_list_html(conversations, view["cid"], usage),
                     gr.update(),
                     gr.update(),
                 )
@@ -2161,7 +2267,7 @@ def build_app():
                     if title and title.strip():
                         await asyncio.to_thread(conv_storage.rename_conversation, cid, title)
                         conversations = await asyncio.to_thread(_owned_conversations, user)
-                        yield gr.update(), gr.update(), _conv_list_html(conversations, view["cid"]), gr.update(), gr.update()
+                        yield gr.update(), gr.update(), _conv_list_html(conversations, view["cid"], usage), gr.update(), gr.update()
                 except OllamaConnectionError as exc:
                     ollama_offline_exc = exc
                 except Exception:
@@ -2178,23 +2284,28 @@ def build_app():
                 is_correction = user_msg.startswith("[Correction demandée] :")
                 last_user, last_assistant = (None, None)
                 sql_check = None  # contrôle A/B : seulement pour une question normale
+                metrics = None
                 if is_correction and cid:
                     feedback_text = user_msg.replace("[Correction demandée] :", "").strip()
                     last_user, last_assistant = await asyncio.to_thread(conv_storage.get_last_exchange, cid)
                     if last_user and last_assistant and last_assistant.sql_generated:
-                        sql_str, results = await ask_database_correction(
+                        query_result = await ask_database_correction_with_metrics(
                             question=last_user.content,
                             previous_sql=last_assistant.sql_generated,
                             feedback=feedback_text,
                         )
+                        sql_str, results = query_result.sql, query_result.rows
+                        metrics = query_result.metrics
                     else:
                         sql_check = await ask_database_checked(user_msg)
                         sql_str, results = sql_check.sql, sql_check.rows
+                        metrics = sql_check.metrics
                 else:
                     # Deux requêtes indépendantes (A : structure seule, B : avec valeurs réelles),
                     # comparaison des résultats, arbitrage si désaccord. Lecture seule stricte.
                     sql_check = await ask_database_checked(user_msg)
                     sql_str, results = sql_check.sql, sql_check.rows
+                    metrics = sql_check.metrics
 
                 verification = None
                 try:
@@ -2210,8 +2321,27 @@ def build_app():
                     # Preserve useful data even if the second Ollama call fails.
                     summary = "Les résultats sont disponibles ci-dessous, mais la synthèse est temporairement indisponible."
                 # Le SQL est toujours inclus : le mode « Sans SQL » le masque à l'affichage.
-                bot_md = _format_bot_response(sql_str, results, summary=summary, verification=verification, sql_check=sql_check)
-                await asyncio.to_thread(conv_storage.add_message, cid, "assistant", bot_md, sql_str)
+                bot_md = _format_bot_response(
+                    sql_str,
+                    results,
+                    summary=summary,
+                    verification=verification,
+                    sql_check=sql_check,
+                    metrics=metrics,
+                )
+                await asyncio.to_thread(
+                    conv_storage.add_message,
+                    cid,
+                    "assistant",
+                    bot_md,
+                    sql_str,
+                    duration_ms=metrics.total_duration_ms if metrics else None,
+                    llm_duration_ms=metrics.llm_duration_ms if metrics else None,
+                    sql_duration_ms=metrics.sql_duration_ms if metrics else None,
+                    prompt_tokens=metrics.prompt_tokens if metrics and metrics.tokens_available else None,
+                    completion_tokens=metrics.completion_tokens if metrics and metrics.tokens_available else None,
+                    total_tokens=metrics.total_tokens if metrics and metrics.tokens_available else None,
+                )
                 if results:
                     csv_file = create_results_csv(results)
             except OllamaConnectionError as e:
@@ -2229,7 +2359,13 @@ def build_app():
             # Mise à jour de l'écran si l'utilisateur n'a pas changé de discussion
             # depuis l'envoi, ou s'il est revenu sur celle-ci entre-temps.
             still_here = view["token"] == token or view["cid"] == cid
-            list_html = _conv_list_html(conversations, cid if still_here else view["cid"])
+            display_cid = cid if still_here else view["cid"]
+            usage = (
+                await asyncio.to_thread(conv_storage.get_conversation_usage, display_cid)
+                if display_cid is not None
+                else None
+            )
+            list_html = _conv_list_html(conversations, display_cid, usage)
 
             if not still_here:
                 # L'utilisateur regarde une autre discussion : on ne l'écrase pas.
@@ -2360,21 +2496,32 @@ def build_app():
             conversations = _owned_conversations(user)
             if cid not in {c.id for c in conversations}:
                 gr.Warning("Discussion introuvable.")
-                return gr.update(), gr.update(), _conv_list_html(conversations, current_cid), gr.update(), gr.update()
+                usage = (
+                    conv_storage.get_conversation_usage(current_cid)
+                    if current_cid is not None
+                    else None
+                )
+                return gr.update(), gr.update(), _conv_list_html(conversations, current_cid, usage), gr.update(), gr.update()
 
             if action == "select":
                 _set_view(request, cid)
                 history = _history_from_messages(conv_storage.get_messages(cid))
+                usage = conv_storage.get_conversation_usage(cid)
                 is_pending = cid in _view(request)["pending"]
                 if is_pending:
                     history.append({"role": "assistant", "content": TYPING_HTML})
-                return history, cid, _conv_list_html(conversations, cid), gr.update(value=None, interactive=False), gr.update(interactive=not is_pending)
+                return history, cid, _conv_list_html(conversations, cid, usage), gr.update(value=None, interactive=False), gr.update(interactive=not is_pending)
 
             if action == "rename":
                 title = str(payload.get("title") or "").strip()
                 if title and conv_storage.rename_conversation(cid, title):
                     gr.Info("Discussion renommée.")
-                return gr.update(), gr.update(), _conv_list_html(_owned_conversations(user), current_cid), gr.update(), gr.update()
+                usage = (
+                    conv_storage.get_conversation_usage(current_cid)
+                    if current_cid is not None
+                    else None
+                )
+                return gr.update(), gr.update(), _conv_list_html(_owned_conversations(user), current_cid, usage), gr.update(), gr.update()
 
             if action == "delete":
                 conv_storage.delete_conversation(cid)
@@ -2383,7 +2530,12 @@ def build_app():
                 if cid == current_cid:
                     _set_view(request, None)
                     return [], None, _conv_list_html(remaining), gr.update(value=None, interactive=False), gr.update(interactive=True)
-                return gr.update(), gr.update(), _conv_list_html(remaining, current_cid), gr.update(), gr.update()
+                usage = (
+                    conv_storage.get_conversation_usage(current_cid)
+                    if current_cid is not None
+                    else None
+                )
+                return gr.update(), gr.update(), _conv_list_html(remaining, current_cid, usage), gr.update(), gr.update()
 
             return no_change
 

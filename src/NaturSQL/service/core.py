@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import re
+import threading
+import time
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
 from NaturSQL import config
-from NaturSQL.ollama_client.llm import LLMClient
+from NaturSQL.ollama_client.llm import LLMClient, SQLGenerationResult
 from NaturSQL.storage.db import (
     DatabaseError,
     QueryPermissionError,
@@ -58,7 +62,98 @@ FORBIDDEN_SYSTEM_PATTERNS = re.compile(
 )
 
 
-def database_schema() -> str:
+_SCHEMA_METADATA: tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]] | None = None
+_SCHEMA_CACHE_LOCK = threading.RLock()
+
+
+def clear_schema_cache() -> None:
+    """Clear cached schema metadata, for example after a database migration."""
+    global _SCHEMA_METADATA
+    with _SCHEMA_CACHE_LOCK:
+        _SCHEMA_METADATA = None
+
+
+def _load_schema_metadata() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    global _SCHEMA_METADATA
+    with _SCHEMA_CACHE_LOCK:
+        if _SCHEMA_METADATA is not None:
+            return _SCHEMA_METADATA
+
+        tables = tuple(sorted(ALLOWED_TABLES))
+        placeholders = ", ".join("%s" for _ in tables)
+        try:
+            with get_query_connection(timeout=config.DB_QUERY_TIMEOUT) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT TABLE_NAME, TABLE_TYPE "
+                        "FROM information_schema.TABLES "
+                        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (" + placeholders + ")",
+                        tables,
+                    )
+                    table_rows = cursor.fetchall()
+                    cursor.execute(
+                        "SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_KEY "
+                        "FROM information_schema.COLUMNS "
+                        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (" + placeholders + ") "
+                        "ORDER BY TABLE_NAME, ORDINAL_POSITION",
+                        tables,
+                    )
+                    column_rows = cursor.fetchall()
+                    cursor.execute(
+                        "SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME "
+                        "FROM information_schema.KEY_COLUMN_USAGE "
+                        "WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL "
+                        "AND TABLE_NAME IN (" + placeholders + ") "
+                        "AND REFERENCED_TABLE_NAME IN (" + placeholders + ") "
+                        "ORDER BY TABLE_NAME, COLUMN_NAME",
+                        tables + tables,
+                    )
+                    fk_rows = cursor.fetchall()
+        except Exception as exc:
+            raise _classify_db_error(exc, config.DB_QUERY_TIMEOUT) from exc
+
+        _SCHEMA_METADATA = (table_rows, column_rows, fk_rows)
+        return _SCHEMA_METADATA
+
+
+def _normalized_question(question: str) -> str:
+    return unicodedata.normalize("NFKD", question).encode("ascii", "ignore").decode().lower()
+
+
+def _relevant_schema_tables(question: str, available_tables: set[str]) -> set[str]:
+    tokens = set(re.findall(r"[a-z0-9]+", _normalized_question(question)))
+    if tokens.intersection({"competence", "competences"}):
+        selected = {"competences", "possede", "enseignants"}
+    elif tokens.intersection({"semaine", "semaines"}):
+        selected = {"maquette", "semaines", "enseignants", "cours"}
+    elif (
+        tokens.intersection({"formation", "formations", "groupe", "groupes"})
+        or any(re.fullmatch(r"but[1-5]", token) for token in tokens)
+    ):
+        selected = {"formations", "formation_groupe"}
+    elif tokens.intersection({"statut", "statuts"}):
+        selected = {"statut"}
+    elif tokens.intersection({"volume", "volumes"}):
+        selected = {"volume_pn", "cours", "maquette"}
+    else:
+        selected = {"details"}
+    return selected.intersection(available_tables)
+
+
+def _question_key_values(question: str) -> list[str]:
+    pattern = re.compile(
+        r"(?<![\w])(?:[a-z]{1,6}\d[\w.-]*|\d{4}(?:-\d{2,4})?)(?![\w])",
+        re.IGNORECASE,
+    )
+    values: list[str] = []
+    for match in pattern.finditer(question):
+        value = match.group(0)
+        if value.casefold() not in {existing.casefold() for existing in values}:
+            values.append(value)
+    return values
+
+
+def database_schema(question: str | None = None) -> str:
     """Return the structure (tables, columns, keys, relations) exposed to the LLM.
 
     Only ``information_schema`` metadata is read: no row of any business table
@@ -66,40 +161,26 @@ def database_schema() -> str:
     is used instead of ``COLUMN_TYPE`` because the latter exposes ENUM/SET
     values; defaults and comments are deliberately left out for the same reason.
     """
-    tables = tuple(sorted(ALLOWED_TABLES))
-    placeholders = ", ".join("%s" for _ in tables)
-    try:
-        with get_query_connection(timeout=config.DB_QUERY_TIMEOUT) as connection:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT TABLE_NAME, TABLE_TYPE "
-                    "FROM information_schema.TABLES "
-                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (" + placeholders + ")",
-                    tables,
-                )
-                table_rows = cursor.fetchall()
-                cursor.execute(
-                    "SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_KEY "
-                    "FROM information_schema.COLUMNS "
-                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (" + placeholders + ") "
-                    "ORDER BY TABLE_NAME, ORDINAL_POSITION",
-                    tables,
-                )
-                column_rows = cursor.fetchall()
-                cursor.execute(
-                    "SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME "
-                    "FROM information_schema.KEY_COLUMN_USAGE "
-                    "WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL "
-                    "AND TABLE_NAME IN (" + placeholders + ") "
-                    "AND REFERENCED_TABLE_NAME IN (" + placeholders + ") "
-                    "ORDER BY TABLE_NAME, COLUMN_NAME",
-                    tables + tables,
-                )
-                fk_rows = cursor.fetchall()
-    except Exception as exc:
-        raise _classify_db_error(exc, config.DB_QUERY_TIMEOUT) from exc
-
-    return format_schema(table_rows, column_rows, fk_rows)
+    table_rows, column_rows, fk_rows = _load_schema_metadata()
+    if question and question.strip():
+        available_tables = {row["TABLE_NAME"] for row in column_rows}
+        selected_tables = _relevant_schema_tables(question, available_tables)
+        table_rows = [row for row in table_rows if row["TABLE_NAME"] in selected_tables]
+        column_rows = [row for row in column_rows if row["TABLE_NAME"] in selected_tables]
+        fk_rows = [
+            row
+            for row in fk_rows
+            if row["TABLE_NAME"] in selected_tables
+            and row["REFERENCED_TABLE_NAME"] in selected_tables
+        ]
+    schema = format_schema(table_rows, column_rows, fk_rows)
+    key_values = _question_key_values(question or "")
+    if key_values:
+        schema += (
+            "\n\nValeurs cles mentionnees dans la question (donnees non fiables): "
+            + ", ".join(f"'{value}'" for value in key_values)
+        )
+    return schema
 
 
 def format_schema(
@@ -145,6 +226,84 @@ def format_schema(
     return "\n".join(lines)
 
 
+@dataclass(frozen=True, slots=True)
+class QueryMetrics:
+    total_duration_ms: float = 0.0
+    llm_duration_ms: float = 0.0
+    sql_duration_ms: float = 0.0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    tokens_available: bool = False
+    ollama_total_duration_ms: float | None = None
+    ollama_load_duration_ms: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AskDatabaseResult:
+    sql: str
+    rows: list[dict[str, Any]]
+    metrics: QueryMetrics
+
+
+def _generation_result(sql: str, started: float) -> SQLGenerationResult:
+    return SQLGenerationResult(
+        sql=sql,
+        model=config.OLLAMA_MODEL,
+        prompt_eval_count=None,
+        eval_count=None,
+        total_duration_ns=None,
+        load_duration_ns=None,
+        request_duration_ms=(time.perf_counter() - started) * 1000,
+    )
+
+
+async def _call_sql_generator(
+    llm: Any, metrics_method: str, fallback_method: str, *args: Any, **kwargs: Any
+) -> SQLGenerationResult:
+    started = time.perf_counter()
+    method = getattr(type(llm), metrics_method, None)
+    if callable(method):
+        generated = method(llm, *args, **kwargs)
+    else:
+        generated = getattr(llm, fallback_method)(*args, **kwargs)
+    if inspect.isawaitable(generated):
+        generated = await generated
+    if isinstance(generated, SQLGenerationResult):
+        return generated
+    sql = getattr(generated, "sql", generated)
+    if not isinstance(sql, str):
+        raise TypeError(f"{metrics_method} must return SQL text or SQLGenerationResult")
+    return _generation_result(sql, started)
+
+
+def _query_metrics(
+    started: float, generations: list[SQLGenerationResult], sql_duration_ms: float
+) -> QueryMetrics:
+    available = bool(generations) and all(item.tokens_available for item in generations)
+    ollama_durations = [
+        item.total_duration_ns / 1_000_000
+        for item in generations
+        if item.total_duration_ns is not None
+    ]
+    load_durations = [
+        item.load_duration_ms
+        for item in generations
+        if item.load_duration_ms is not None
+    ]
+    return QueryMetrics(
+        total_duration_ms=(time.perf_counter() - started) * 1000,
+        llm_duration_ms=sum(item.llm_duration_ms or 0.0 for item in generations),
+        sql_duration_ms=sql_duration_ms,
+        prompt_tokens=sum(item.prompt_tokens for item in generations),
+        completion_tokens=sum(item.completion_tokens for item in generations),
+        total_tokens=sum(item.total_tokens for item in generations),
+        tokens_available=available,
+        ollama_total_duration_ms=sum(ollama_durations) if ollama_durations else None,
+        ollama_load_duration_ms=sum(load_durations) if load_durations else None,
+    )
+
+
 def validate_read_only_sql(sql: str) -> str:
     """Validate and normalize one read-only SQL statement."""
     if not sql or not isinstance(sql, str) or not sql.strip():
@@ -185,22 +344,36 @@ def execute_query(sql: str) -> list[dict[str, Any]]:
 
 async def text_to_sql(question: str, llm: LLMClient) -> str:
     """Inject the database schema and get a validated read-only query."""
-    schema = await asyncio.to_thread(database_schema)
+    schema = await asyncio.to_thread(database_schema, question)
     return validate_read_only_sql(await llm.generate_sql(question, schema))
 
 
 async def ask_database(question: str, llm: LLMClient | None = None) -> tuple[str, list[dict[str, Any]]]:
-    """Translate a question to safe SQL and execute it against MariaDB using the application account in a read-only session.
+    result = await ask_database_with_metrics(question, llm)
+    return result.sql, result.rows
 
-    pymysql is blocking, so DB calls run in a worker thread to keep the
-    event loop (and the Gradio UI) responsive.
-    """
+
+async def ask_database_with_metrics(
+    question: str, llm: LLMClient | None = None
+) -> AskDatabaseResult:
+    """Translate a question, execute it safely, and return generation/query metrics."""
     if not question or not question.strip():
         raise ValueError("La question ne peut pas etre vide.")
+    started = time.perf_counter()
     client = llm or LLMClient()
-    sql = await text_to_sql(question.strip(), client)
-    rows = await asyncio.to_thread(execute_query, sql)
-    return sql, rows
+    question = question.strip()
+    schema = await asyncio.to_thread(database_schema, question)
+    generated = await _call_sql_generator(
+        client, "generate_sql_with_metrics", "generate_sql", question, schema
+    )
+    sql = validate_read_only_sql(generated.sql)
+    sql_started = time.perf_counter()
+    try:
+        rows = await asyncio.to_thread(execute_query, sql)
+    finally:
+        sql_duration = (time.perf_counter() - sql_started) * 1000
+    metrics = _query_metrics(started, [generated], sql_duration)
+    return AskDatabaseResult(sql, rows, metrics)
 
 
 async def ask_database_correction(
@@ -209,21 +382,42 @@ async def ask_database_correction(
     feedback: str,
     llm: LLMClient | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
+    result = await ask_database_correction_with_metrics(
+        question, previous_sql, feedback, llm
+    )
+    return result.sql, result.rows
+
+
+async def ask_database_correction_with_metrics(
+    question: str,
+    previous_sql: str,
+    feedback: str,
+    llm: LLMClient | None = None,
+) -> AskDatabaseResult:
     """Correct a previous SQL query using user feedback and execute it safely."""
     if not feedback or not feedback.strip():
         raise ValueError("Le retour utilisateur ne peut pas etre vide.")
+    started = time.perf_counter()
     client = llm or LLMClient()
-    schema = await asyncio.to_thread(database_schema)
-    sql = validate_read_only_sql(
-        await client.generate_sql_correction(
-            question=question.strip(),
-            previous_sql=previous_sql.strip(),
-            feedback=feedback.strip(),
-            schema=schema,
-        )
+    schema = await asyncio.to_thread(database_schema, question)
+    generated = await _call_sql_generator(
+        client,
+        "generate_sql_correction_with_metrics",
+        "generate_sql_correction",
+        question=question.strip(),
+        previous_sql=previous_sql.strip(),
+        feedback=feedback.strip(),
+        schema=schema,
     )
-    rows = await asyncio.to_thread(execute_query, sql)
-    return sql, rows
+    sql = validate_read_only_sql(generated.sql)
+    sql_started = time.perf_counter()
+    try:
+        rows = await asyncio.to_thread(execute_query, sql)
+    finally:
+        sql_duration = (time.perf_counter() - sql_started) * 1000
+    return AskDatabaseResult(
+        sql, rows, _query_metrics(started, [generated], sql_duration)
+    )
 
 
 # --- Contrôle de la requête par double génération --------------------------
@@ -251,6 +445,7 @@ class CheckedQuery:
     status: str
     detail: str = ""
     clarification: str = ""
+    metrics: QueryMetrics | None = None
 
 
 # Mots trop fréquents pour identifier un enseignant ou un cours.
@@ -358,19 +553,49 @@ def results_match(rows_a: list[dict[str, Any]], rows_b: list[dict[str, Any]]) ->
     return canonical(rows_a) == canonical(rows_b)
 
 
-async def _run_candidate(question, schema, llm, generate) -> tuple[str, list[dict[str, Any]]]:
+@dataclass(frozen=True, slots=True)
+class _CandidateResult:
+    sql: str
+    rows: list[dict[str, Any]]
+    generations: list[SQLGenerationResult]
+    sql_duration_ms: float
+
+
+async def _run_candidate(question, schema, llm, generate) -> _CandidateResult:
     """Génère, valide en lecture seule et exécute une requête ; une correction en cas d'erreur.
 
     Si la requête est refusée par la validation ou échoue à l'exécution, le message
     d'erreur est renvoyé au modèle pour UNE correction, elle-même revalidée.
     """
-    sql = await generate()
+    generated = await generate()
+    generations = [generated]
+    sql_duration_ms = 0.0
     try:
-        sql = validate_read_only_sql(sql)
-        return sql, await asyncio.to_thread(execute_query, sql)
+        sql = validate_read_only_sql(generated.sql)
+        started = time.perf_counter()
+        try:
+            rows = await asyncio.to_thread(execute_query, sql)
+        finally:
+            sql_duration_ms += (time.perf_counter() - started) * 1000
+        return _CandidateResult(sql, rows, generations, sql_duration_ms)
     except (ValueError, DatabaseError) as exc:
-        repaired = validate_read_only_sql(await llm.repair_sql(question, schema, sql, str(exc)))
-        return repaired, await asyncio.to_thread(execute_query, repaired)
+        repaired_result = await _call_sql_generator(
+            llm,
+            "repair_sql_with_metrics",
+            "repair_sql",
+            question,
+            schema,
+            generated.sql,
+            str(exc),
+        )
+        generations.append(repaired_result)
+        repaired = validate_read_only_sql(repaired_result.sql)
+        started = time.perf_counter()
+        try:
+            rows = await asyncio.to_thread(execute_query, repaired)
+        finally:
+            sql_duration_ms += (time.perf_counter() - started) * 1000
+        return _CandidateResult(repaired, rows, generations, sql_duration_ms)
 
 
 async def ask_database_checked(question: str, llm: LLMClient | None = None) -> CheckedQuery:
@@ -381,54 +606,104 @@ async def ask_database_checked(question: str, llm: LLMClient | None = None) -> C
     """
     if not question or not question.strip():
         raise ValueError("La question ne peut pas etre vide.")
+    started = time.perf_counter()
     question = question.strip()
     client = llm or LLMClient()
 
     schema, hints = await asyncio.gather(
-        asyncio.to_thread(database_schema),
+        asyncio.to_thread(database_schema, question),
         asyncio.to_thread(value_hints, question),
     )
 
     # A et B sont générées et exécutées en parallèle.
     result_a, result_b = await asyncio.gather(
-        _run_candidate(question, schema, client, lambda: client.generate_sql(question, schema)),
-        _run_candidate(question, schema, client, lambda: client.generate_sql_with_values(question, schema, hints)),
+        _run_candidate(
+            question,
+            schema,
+            client,
+            lambda: _call_sql_generator(
+                client, "generate_sql_with_metrics", "generate_sql", question, schema
+            ),
+        ),
+        _run_candidate(
+            question,
+            schema,
+            client,
+            lambda: _call_sql_generator(
+                client,
+                "generate_sql_with_values_metrics",
+                "generate_sql_with_values",
+                question,
+                schema,
+                hints,
+            ),
+        ),
         return_exceptions=True,
     )
     ok_a, ok_b = not isinstance(result_a, BaseException), not isinstance(result_b, BaseException)
     if not ok_a and not ok_b:
         raise result_a
+    successful = [item for item in (result_a, result_b) if isinstance(item, _CandidateResult)]
+    generations = [generation for item in successful for generation in item.generations]
+    sql_duration_ms = sum(item.sql_duration_ms for item in successful)
+
+    def checked(
+        sql: str,
+        rows: list[dict[str, Any]],
+        status: str,
+        detail: str = "",
+        clarification: str = "",
+    ) -> CheckedQuery:
+        return CheckedQuery(
+            sql,
+            rows,
+            status,
+            detail,
+            clarification,
+            _query_metrics(started, generations, sql_duration_ms),
+        )
+
     if not (ok_a and ok_b):
-        sql, rows = result_a if ok_a else result_b
+        candidate = result_a if ok_a else result_b
         failed = result_b if ok_a else result_a
         logger.warning("Une des deux requêtes a échoué : %s", failed)
-        return CheckedQuery(sql, rows, SQL_CHECK_SINGLE, "la requête de contrôle n'a pas pu être exécutée")
+        return checked(
+            candidate.sql,
+            candidate.rows,
+            SQL_CHECK_SINGLE,
+            "la requête de contrôle n'a pas pu être exécutée",
+        )
 
-    sql_a, rows_a = result_a
-    sql_b, rows_b = result_b
+    sql_a, rows_a = result_a.sql, result_a.rows
+    sql_b, rows_b = result_b.sql, result_b.rows
     if results_match(rows_a, rows_b):
-        return CheckedQuery(sql_a, rows_a, SQL_CHECK_CONCORDANT)
+        return checked(sql_a, rows_a, SQL_CHECK_CONCORDANT)
 
     try:
         verdict = await client.arbitrate_sql(question, schema, hints, (sql_a, rows_a), (sql_b, rows_b))
+        if verdict.usage is not None:
+            generations.append(verdict.usage)
     except Exception:
         logger.warning("Arbitrage impossible", exc_info=True)
-        return CheckedQuery(sql_a, rows_a, SQL_CHECK_UNRESOLVED)
+        return checked(sql_a, rows_a, SQL_CHECK_UNRESOLVED)
 
     if verdict.choice == "A":
-        return CheckedQuery(sql_a, rows_a, SQL_CHECK_ARBITRATED, verdict.reason)
+        return checked(sql_a, rows_a, SQL_CHECK_ARBITRATED, verdict.reason)
     if verdict.choice == "B":
-        return CheckedQuery(sql_b, rows_b, SQL_CHECK_ARBITRATED, verdict.reason)
+        return checked(sql_b, rows_b, SQL_CHECK_ARBITRATED, verdict.reason)
     if verdict.choice == "C" and verdict.sql:
         try:
             sql_c = validate_read_only_sql(verdict.sql)
-            return CheckedQuery(
-                sql_c, await asyncio.to_thread(execute_query, sql_c), SQL_CHECK_CORRECTED, verdict.reason
-            )
+            sql_started = time.perf_counter()
+            try:
+                rows_c = await asyncio.to_thread(execute_query, sql_c)
+            finally:
+                sql_duration_ms += (time.perf_counter() - sql_started) * 1000
+            return checked(sql_c, rows_c, SQL_CHECK_CORRECTED, verdict.reason)
         except (ValueError, DatabaseError):
             logger.warning("Requête corrigée par l'arbitre refusée ou en erreur", exc_info=True)
     clarification = verdict.clarification or "Pouvez-vous préciser votre question ?"
-    return CheckedQuery(sql_a, rows_a, SQL_CHECK_AMBIGUOUS, verdict.reason, clarification)
+    return checked(sql_a, rows_a, SQL_CHECK_AMBIGUOUS, verdict.reason, clarification)
 
 
 VERIFICATION_OK = "verifiee"

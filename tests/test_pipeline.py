@@ -49,7 +49,7 @@ def fake_db(monkeypatch):
     """Remplace l'accès MariaDB et enregistre les requêtes exécutées."""
     state = {"executed": [], "threads": []}
 
-    def fake_schema() -> str:
+    def fake_schema(question: str | None = None) -> str:
         state["threads"].append(threading.get_ident())
         return SCHEMA
 

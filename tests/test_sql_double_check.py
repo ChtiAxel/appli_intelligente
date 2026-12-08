@@ -122,7 +122,7 @@ def db(monkeypatch):
             raise core.QuerySyntaxError("Unknown column 'x'")
         return state["rows"][sql]
 
-    monkeypatch.setattr(core, "database_schema", lambda: "TABLE details: nom_ens varchar")
+    monkeypatch.setattr(core, "database_schema", lambda question=None: "TABLE details: nom_ens varchar")
     monkeypatch.setattr(core, "value_hints", lambda q: HINTS)
     monkeypatch.setattr(core, "execute_query", execute)
     return state
@@ -140,7 +140,13 @@ def fake_llm(sql_a=SQL_A, sql_b=SQL_B, arbitration=None, repaired=None):
 async def test_matching_results_are_confirmed_without_arbiter(db):
     llm = fake_llm()
     result = await core.ask_database_checked("Heures de TP de Buret ?", llm)
-    assert result == core.CheckedQuery(SQL_A, [{"h": 22.5}], core.SQL_CHECK_CONCORDANT)
+    assert (result.sql, result.rows, result.status) == (
+        SQL_A,
+        [{"h": 22.5}],
+        core.SQL_CHECK_CONCORDANT,
+    )
+    assert result.metrics is not None
+    assert result.metrics.tokens_available is False
     llm.arbitrate_sql.assert_not_awaited()
     llm.generate_sql.assert_awaited_once_with("Heures de TP de Buret ?", "TABLE details: nom_ens varchar")
     llm.generate_sql_with_values.assert_awaited_once_with("Heures de TP de Buret ?", "TABLE details: nom_ens varchar", HINTS)

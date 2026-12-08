@@ -47,7 +47,7 @@ async def test_truncated_sql_is_not_executed(fake_ollama, monkeypatch):
     fake, url = fake_ollama
     fake.responder = lambda body: (200, {"response": "SELECT DISTINCT", "done_reason": "length"})
     execute = Mock()
-    monkeypatch.setattr(core, "database_schema", lambda: "schema")
+    monkeypatch.setattr(core, "database_schema", lambda question=None: "schema")
     monkeypatch.setattr(core, "execute_query", execute)
     llm = LLMClient(AsyncOllamaClient(base_url=url, model="test-model"))
     with pytest.raises(OllamaResponseError, match="interrompue"):

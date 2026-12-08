@@ -75,6 +75,7 @@ L'interface de conversation est divisée en deux parties : **la Sidebar (à gauc
 1. Dans le champ de texte en bas à droite, saisissez votre question. 
 2. Validez en cliquant sur le bouton d'envoi.
 3. L'assistant vous répondra avec un bloc de code SQL (la requête générée en transparence) et la réponse en texte clair.
+4. Chaque réponse indique le temps du traitement de la requête et les tokens Ollama lorsqu'ils sont disponibles. La Sidebar affiche aussi le nombre de requêtes mesurées, le total de tokens et le temps moyen de la discussion.
 
 ### La Sidebar (Historique)
 1. **Nouvelle discussion :** Cliquez sur le bouton **« + »** pour recommencer à zéro.

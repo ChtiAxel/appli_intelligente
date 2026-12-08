@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
 import aiohttp
@@ -18,6 +19,17 @@ from shared.logging import get_logger
 from .ollama_wrapper_iut import OllamaConnectionError, OllamaResponseError
 
 logger = get_logger("ollama_client.async_client")
+
+
+@dataclass(frozen=True, slots=True)
+class AsyncOllamaResult:
+    response: str
+    model: str
+    prompt_eval_count: int | None
+    eval_count: int | None
+    total_duration: int | None
+    load_duration: int | None
+    request_duration_ms: float = 0.0
 
 
 class AsyncOllamaClient:
@@ -48,6 +60,22 @@ class AsyncOllamaClient:
 
         ``format="json"`` demande à Ollama une sortie JSON valide.
         """
+        return (
+            await self.generate_with_metrics(
+                prompt, system=system, options=options, think=think, format=format
+            )
+        ).response
+
+    async def generate_with_metrics(
+        self,
+        prompt: str,
+        *,
+        system: Optional[str] = None,
+        options: Optional[Mapping[str, Any]] = None,
+        think: Optional[bool] = None,
+        format: Optional[str] = None,
+    ) -> AsyncOllamaResult:
+        """Envoie un prompt et retourne le texte ainsi que les compteurs Ollama."""
         body: dict[str, Any] = {"model": self.model, "prompt": prompt, "stream": False}
         if format is not None:
             body["format"] = format
@@ -92,4 +120,16 @@ class AsyncOllamaClient:
             raise OllamaResponseError(
                 "La réponse de l'IA a été interrompue avant la fin du SQL. Veuillez réessayer."
             )
-        return text
+
+        def optional_int(key: str) -> int | None:
+            value = payload.get(key)
+            return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+        return AsyncOllamaResult(
+            response=text,
+            model=str(payload.get("model") or self.model),
+            prompt_eval_count=optional_int("prompt_eval_count"),
+            eval_count=optional_int("eval_count"),
+            total_duration=optional_int("total_duration"),
+            load_duration=optional_int("load_duration"),
+        )

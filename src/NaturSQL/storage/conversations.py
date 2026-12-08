@@ -34,6 +34,57 @@ class Message:
     content: str
     sql_generated: Optional[str]
     created_at: datetime
+    duration_ms: float | None = None
+    llm_duration_ms: float | None = None
+    sql_duration_ms: float | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationUsage:
+    conversation_id: int
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    total_duration_ms: float = 0.0
+    request_count: int = 0
+
+    @property
+    def average_duration_ms(self) -> float:
+        if self.request_count == 0:
+            return 0.0
+        return self.total_duration_ms / self.request_count
+
+
+def summarize_messages_usage(
+    conversation_id: int, messages: list[Message]
+) -> ConversationUsage:
+    assistant_messages = [message for message in messages if message.role == "assistant"]
+    measured = [
+        message
+        for message in assistant_messages
+        if any(
+            value is not None
+            for value in (
+                message.duration_ms,
+                message.prompt_tokens,
+                message.completion_tokens,
+                message.total_tokens,
+            )
+        )
+    ]
+    return ConversationUsage(
+        conversation_id=conversation_id,
+        prompt_tokens=sum(message.prompt_tokens or 0 for message in assistant_messages),
+        completion_tokens=sum(
+            message.completion_tokens or 0 for message in assistant_messages
+        ),
+        total_tokens=sum(message.total_tokens or 0 for message in assistant_messages),
+        total_duration_ms=sum(message.duration_ms or 0.0 for message in measured),
+        request_count=len(measured),
+    )
 
 
 @dataclass
@@ -72,12 +123,39 @@ class ConversationStorage:
                     role             ENUM('user', 'assistant') NOT NULL,
                     content          TEXT         NOT NULL,
                     sql_generated    TEXT,
+                    duration_ms      DOUBLE       NULL,
+                    llm_duration_ms  DOUBLE       NULL,
+                    sql_duration_ms  DOUBLE       NULL,
+                    prompt_tokens    BIGINT       NULL,
+                    completion_tokens BIGINT      NULL,
+                    total_tokens     BIGINT       NULL,
                     created_at       TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (conversation_id)
                         REFERENCES conversations(id) ON DELETE CASCADE
                 )
                 """
             )
+            cursor.execute(
+                "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s",
+                ("messages",),
+            )
+            existing_columns = {
+                row["COLUMN_NAME"] for row in cursor.fetchall()
+            }
+            metric_columns = {
+                "duration_ms": "DOUBLE NULL",
+                "llm_duration_ms": "DOUBLE NULL",
+                "sql_duration_ms": "DOUBLE NULL",
+                "prompt_tokens": "BIGINT NULL",
+                "completion_tokens": "BIGINT NULL",
+                "total_tokens": "BIGINT NULL",
+            }
+            for name, sql_type in metric_columns.items():
+                if name not in existing_columns:
+                    cursor.execute(
+                        f"ALTER TABLE messages ADD COLUMN {name} {sql_type}"
+                    )
             cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS message_feedbacks (
@@ -146,16 +224,37 @@ class ConversationStorage:
         role: str,
         content: str,
         sql_generated: Optional[str] = None,
+        duration_ms: float | None = None,
+        llm_duration_ms: float | None = None,
+        sql_duration_ms: float | None = None,
+        prompt_tokens: int | None = None,
+        completion_tokens: int | None = None,
+        total_tokens: int | None = None,
     ) -> Message:
         """Add a message to a conversation."""
+        if total_tokens is None and prompt_tokens is not None and completion_tokens is not None:
+            total_tokens = prompt_tokens + completion_tokens
         with db.transaction() as cursor:
             cursor.execute(
                 """
                 INSERT INTO messages
-                    (conversation_id, role, content, sql_generated)
-                VALUES (%s, %s, %s, %s)
+                    (conversation_id, role, content, sql_generated, duration_ms,
+                     llm_duration_ms, sql_duration_ms, prompt_tokens, completion_tokens,
+                     total_tokens)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
-                (conversation_id, role, content, sql_generated),
+                (
+                    conversation_id,
+                    role,
+                    content,
+                    sql_generated,
+                    duration_ms,
+                    llm_duration_ms,
+                    sql_duration_ms,
+                    prompt_tokens,
+                    completion_tokens,
+                    total_tokens,
+                ),
             )
             msg_id = cursor.lastrowid
         return Message(
@@ -165,6 +264,12 @@ class ConversationStorage:
             content=content,
             sql_generated=sql_generated,
             created_at=datetime.now(),
+            duration_ms=duration_ms,
+            llm_duration_ms=llm_duration_ms,
+            sql_duration_ms=sql_duration_ms,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
         )
 
     def get_messages(self, conversation_id: int) -> list[Message]:
@@ -172,7 +277,9 @@ class ConversationStorage:
         with db.transaction() as cursor:
             cursor.execute(
                 """
-                SELECT id, conversation_id, role, content, sql_generated, created_at
+                SELECT id, conversation_id, role, content, sql_generated, created_at,
+                       duration_ms, llm_duration_ms, sql_duration_ms,
+                       prompt_tokens, completion_tokens, total_tokens
                 FROM messages
                 WHERE conversation_id = %s
                 ORDER BY created_at ASC
@@ -181,6 +288,34 @@ class ConversationStorage:
             )
             rows = cursor.fetchall()
         return [Message(**row) for row in rows]
+
+    def get_conversation_usage(self, conversation_id: int) -> ConversationUsage:
+            """Return aggregate token and latency metrics for assistant responses."""
+            with db.transaction() as cursor:
+                cursor.execute(
+                    """
+                    SELECT COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+                           COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+                           COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                           COALESCE(SUM(duration_ms), 0) AS total_duration_ms,
+                           SUM(CASE
+                               WHEN duration_ms IS NOT NULL OR total_tokens IS NOT NULL
+                               THEN 1 ELSE 0
+                           END) AS request_count
+                    FROM messages
+                    WHERE conversation_id = %s AND role = 'assistant'
+                    """,
+                    (conversation_id,),
+                )
+                row = cursor.fetchone() or {}
+            return ConversationUsage(
+                conversation_id=conversation_id,
+                prompt_tokens=int(row.get("prompt_tokens") or 0),
+                completion_tokens=int(row.get("completion_tokens") or 0),
+                total_tokens=int(row.get("total_tokens") or 0),
+                total_duration_ms=float(row.get("total_duration_ms") or 0.0),
+                request_count=int(row.get("request_count") or 0),
+            )
 
     def rename_conversation(self, conversation_id: int, new_title: str) -> bool:
         """Rename a conversation."""

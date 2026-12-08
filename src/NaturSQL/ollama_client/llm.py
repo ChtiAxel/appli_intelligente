@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from time import perf_counter
 from typing import Any
 
 from NaturSQL import config
 
-from .async_client import AsyncOllamaClient
+from .async_client import AsyncOllamaClient, AsyncOllamaResult
 from .ollama_wrapper_iut import OllamaResponseError
 
 SQL_SYSTEM_PROMPT = (
@@ -107,6 +108,65 @@ ARBITER_SYSTEM_PROMPT = (
 ARBITER_PREVIEW_ROWS = 10
 
 
+@dataclass(frozen=True, slots=True)
+class SQLGenerationResult:
+    sql: str
+    model: str
+    prompt_eval_count: int | None
+    eval_count: int | None
+    total_duration_ns: int | None
+    load_duration_ns: int | None
+    request_duration_ms: float
+
+    @property
+    def tokens_available(self) -> bool:
+        return self.prompt_eval_count is not None and self.eval_count is not None
+
+    @property
+    def prompt_tokens(self) -> int:
+        return self.prompt_eval_count or 0
+
+    @property
+    def completion_tokens(self) -> int:
+        return self.eval_count or 0
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+    @property
+    def llm_duration_ms(self) -> float | None:
+        if self.total_duration_ns is not None:
+            return self.total_duration_ns / 1_000_000
+        return self.request_duration_ms
+
+    @property
+    def load_duration_ms(self) -> float | None:
+        if self.load_duration_ns is None:
+            return None
+        return self.load_duration_ns / 1_000_000
+
+
+def _combine_sql_generation_results(
+    sql: str, responses: list[AsyncOllamaResult]
+) -> SQLGenerationResult:
+    def sum_if_complete(name: str) -> int | None:
+        values = [getattr(response, name) for response in responses]
+        if any(value is None for value in values):
+            return None
+        return sum(value for value in values if value is not None)
+
+    return SQLGenerationResult(
+        sql=sql,
+        model=responses[-1].model,
+        prompt_eval_count=sum_if_complete("prompt_eval_count"),
+        eval_count=sum_if_complete("eval_count"),
+        total_duration_ns=sum_if_complete("total_duration"),
+        load_duration_ns=sum_if_complete("load_duration"),
+        request_duration_ms=sum(response.request_duration_ms for response in responses),
+    )
+
+
 @dataclass(frozen=True)
 class Arbitration:
     """Décision de l'arbitre quand les requêtes A et B ne donnent pas le même résultat."""
@@ -115,6 +175,7 @@ class Arbitration:
     sql: str = ""
     reason: str = ""
     clarification: str = ""
+    usage: SQLGenerationResult | None = field(default=None, compare=False)
 
 
 def _parse_arbitration(text: str) -> Arbitration:
@@ -200,18 +261,25 @@ class LLMClient:
 
     async def generate_sql(self, question: str, schema: str) -> str:
         """Génère une requête SQL en lecture seule depuis une question."""
+        return (await self.generate_sql_with_metrics(question, schema)).sql
+
+    async def generate_sql_with_metrics(
+        self, question: str, schema: str
+    ) -> SQLGenerationResult:
+        """Génère une requête SQL et conserve les compteurs transmis par Ollama."""
         prompt = f"Schema autorise:\n{schema}\n\n{SQL_FEW_SHOTS}Question:\n{question}"
+        responses: list[AsyncOllamaResult] = []
         for _ in range(2):
-            response = await self.client.generate(
+            result = await self._generate_with_metrics(
                 prompt,
                 system=SQL_SYSTEM_PROMPT,
-                # No output-token cap; the request timeout still applies.
                 options={"temperature": 0, "num_predict": -1},
                 think=False,
             )
-            sql = _strip_markdown_fence(response)
+            responses.append(result)
+            sql = _strip_markdown_fence(result.response)
             if sql:
-                return sql
+                return _combine_sql_generation_results(sql, responses)
         raise OllamaResponseError(
             "L'IA n'a renvoyé aucune requête SQL après deux tentatives. Veuillez réessayer."
         )
@@ -219,6 +287,13 @@ class LLMClient:
     async def generate_sql_with_values(
         self, question: str, schema: str, value_hints: list[dict[str, str]]
     ) -> str:
+        return (
+            await self.generate_sql_with_values_metrics(question, schema, value_hints)
+        ).sql
+
+    async def generate_sql_with_values_metrics(
+        self, question: str, schema: str, value_hints: list[dict[str, str]]
+    ) -> SQLGenerationResult:
         """Requête B : même question, avec les valeurs réelles qui y correspondent.
 
         Prompt et température différents de la requête A, pour que la comparaison
@@ -234,22 +309,56 @@ class LLMClient:
                 "reprends uniquement les valeurs citees dans la question.\n\n"
             )
         prompt = f"Schema autorise:\n{schema}\n\n{SQL_FEW_SHOTS}{values_block}Question:\n{question}"
+        responses: list[AsyncOllamaResult] = []
         for _ in range(2):
-            response = await self.client.generate(
+            result = await self._generate_with_metrics(
                 prompt,
                 system=SQL_VALUES_SYSTEM_PROMPT,
                 options={"temperature": 0.2, "num_predict": -1},
                 think=False,
             )
-            sql = _strip_markdown_fence(response)
+            responses.append(result)
+            sql = _strip_markdown_fence(result.response)
             if sql:
-                return sql
+                return _combine_sql_generation_results(sql, responses)
         raise OllamaResponseError(
             "L'IA n'a renvoyé aucune requête SQL de contrôle après deux tentatives."
         )
 
+    async def _generate_with_metrics(self, prompt: str, **kwargs: Any) -> AsyncOllamaResult:
+        started = perf_counter()
+        if isinstance(self.client, AsyncOllamaClient):
+            result = await self.client.generate_with_metrics(prompt, **kwargs)
+        else:
+            response = await self.client.generate(prompt, **kwargs)
+            result = AsyncOllamaResult(
+                response=response,
+                model=config.OLLAMA_MODEL,
+                prompt_eval_count=None,
+                eval_count=None,
+                total_duration=None,
+                load_duration=None,
+            )
+        return AsyncOllamaResult(
+            response=result.response,
+            model=result.model,
+            prompt_eval_count=result.prompt_eval_count,
+            eval_count=result.eval_count,
+            total_duration=result.total_duration,
+            load_duration=result.load_duration,
+            request_duration_ms=(perf_counter() - started) * 1000,
+        )
+
     async def repair_sql(self, question: str, schema: str, failed_sql: str, error: str) -> str:
         """Corrige une requête refusée par la validation ou en erreur à l'exécution."""
+        return (
+            await self.repair_sql_with_metrics(question, schema, failed_sql, error)
+        ).sql
+
+    async def repair_sql_with_metrics(
+        self, question: str, schema: str, failed_sql: str, error: str
+    ) -> SQLGenerationResult:
+        """Corrige une requête SQL et renvoie aussi les compteurs Ollama."""
         prompt = (
             f"Schema autorise:\n{schema}\n\n"
             f"Question:\n{question}\n\n"
@@ -258,16 +367,24 @@ class LLMClient:
             "Consigne: corrige la requete pour qu'elle reponde a la question sans cette "
             "erreur. Retourne uniquement le SQL SELECT ou WITH, sans Markdown ni explication."
         )
-        response = await self.client.generate(
+        result = await self._generate_with_metrics(
             prompt,
             system=SQL_SYSTEM_PROMPT,
             options={"temperature": 0, "num_predict": -1},
             think=False,
         )
-        sql = _strip_markdown_fence(response)
+        sql = _strip_markdown_fence(result.response)
         if not sql:
             raise OllamaResponseError("L'IA n'a renvoyé aucune requête SQL corrigée.")
-        return sql
+        return SQLGenerationResult(
+            sql=sql,
+            model=result.model,
+            prompt_eval_count=result.prompt_eval_count,
+            eval_count=result.eval_count,
+            total_duration_ns=result.total_duration,
+            load_duration_ns=result.load_duration,
+            request_duration_ms=result.request_duration_ms,
+        )
 
     async def arbitrate_sql(
         self,
@@ -288,14 +405,22 @@ class LLMClient:
             f"Schema autorise:\n{schema}\n\n"
             f"Donnees (JSON):\n{json.dumps(payload, ensure_ascii=False, default=str)}"
         )
-        response = await self.client.generate(
+        response = await self._generate_with_metrics(
             prompt,
             system=ARBITER_SYSTEM_PROMPT,
             options={"temperature": 0, "num_predict": -1},
             think=False,
             format="json",
         )
-        return _parse_arbitration(response)
+        decision = _parse_arbitration(response.response)
+        usage = _combine_sql_generation_results("", [response])
+        return Arbitration(
+            decision.choice,
+            decision.sql,
+            decision.reason,
+            decision.clarification,
+            usage,
+        )
 
     async def generate_sql_correction(
         self,
@@ -305,6 +430,20 @@ class LLMClient:
         schema: str,
     ) -> str:
         """Génère une requête SQL corrigée en prenant en compte la critique de l'utilisateur."""
+        return (
+            await self.generate_sql_correction_with_metrics(
+                question, previous_sql, feedback, schema
+            )
+        ).sql
+
+    async def generate_sql_correction_with_metrics(
+        self,
+        question: str,
+        previous_sql: str,
+        feedback: str,
+        schema: str,
+    ) -> SQLGenerationResult:
+        """Génère une requête SQL corrigée et conserve les compteurs Ollama."""
         prompt = (
             f"Schema autorise:\n{schema}\n\n"
             f"Question initiale de l'utilisateur:\n{question}\n\n"
@@ -314,16 +453,18 @@ class LLMClient:
             "genere la nouvelle requete SQL corrigee. "
             "Retourne uniquement le SQL SELECT/WITH sans markdown ni explication."
         )
+        responses: list[AsyncOllamaResult] = []
         for _ in range(2):
-            response = await self.client.generate(
+            result = await self._generate_with_metrics(
                 prompt,
                 system=SQL_SYSTEM_PROMPT,
                 options={"temperature": 0, "num_predict": -1},
                 think=False,
             )
-            sql = _strip_markdown_fence(response)
+            responses.append(result)
+            sql = _strip_markdown_fence(result.response)
             if sql:
-                return sql
+                return _combine_sql_generation_results(sql, responses)
         raise OllamaResponseError(
             "L'IA n'a renvoyé aucune requête SQL corrigée après deux tentatives. Veuillez réessayer."
         )
