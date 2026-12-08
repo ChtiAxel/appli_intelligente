@@ -34,7 +34,7 @@ from .service.core import (
 from .service.monitoring import get_system_status
 from .ollama_client.llm import LLMClient
 from .ollama_client.ollama_wrapper_iut import OllamaConnectionError
-from shared.logging import get_logger
+from shared.logging import configure_logging, get_logger
 
 logger = get_logger("ui_gradio")
 
@@ -2576,4 +2576,5 @@ def build_app():
     return demo
 
 if __name__ == "__main__":
+    configure_logging()
     build_app().launch(server_name="0.0.0.0", server_port=7860, share=True, theme=theme, css=custom_css, js=force_light_mode_js)
