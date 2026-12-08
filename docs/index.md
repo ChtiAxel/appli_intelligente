@@ -13,7 +13,7 @@ NaturSQL permet aux équipes pédagogiques (responsables de formation, secrétar
 
 ---
 
-## 🎯 Pourquoi NaturSQL ?
+## Pourquoi NaturSQL ?
 
 Dans un établissement d'enseignement supérieur, l'accès aux données pédagogiques (répartition des heures de CM/TD/TP, affectations des enseignants, maquettes des semestres, prérequis) repose souvent sur de multiples tableurs ou sur des requêtes manuelles réservées aux experts en bases de données.
 
@@ -21,49 +21,52 @@ Dans un établissement d'enseignement supérieur, l'accès aux données pédagog
 
 ```mermaid
 graph LR
-    A["👤 Utilisateur<br>(Question en français)"] --> B["🤖 Modèle IA<br>(Ollama LLM)"]
-    B --> C["🗄️ Base de Données<br>(MariaDB appia)"]
+    A["Utilisateur<br>(Question en français)"] --> B["Modèle IA<br>(Ollama LLM)"]
+    B --> C["Base de Données<br>(MariaDB appia)"]
     C --> B
-    B --> D["📋 Réponse claire<br>et synthétique"]
+    B --> D["Réponse claire,<br>vérifiée et exportable"]
 ```
 
 1. **La simplicité du langage courant** : posez votre question comme vous le feriez à un collègue (*« Quels sont les enseignants de TP en informatique cette année ? »*).
-2. **La rigueur des données réelles** : l'assistant traduit votre demande en requête sécurisée, consulte la base officielle et formule une synthèse instantanée.
+2. **La rigueur des données réelles** : l'assistant traduit votre demande en requête sécurisée en lecture seule, vérifie la cohérence du résultat et vous propose une synthèse claire accompagnée d'un tableau exportable en CSV.
 
 ---
 
-## ✨ Fonctionnalités Principales
+## Fonctionnalités Principales
 
 | Fonctionnalité | Description |
 | :--- | :--- |
-| 🗣️ **Interrogation en français** | Traduction instantanée de questions métiers en langage naturel vers la base de données. |
-| 🛡️ **Accès sécurisé & Profil** | Espace de connexion personnalisé, inscription rapide et gestion de profil. |
-| 📊 **Données fiables & à jour** | Consultation directe des affectations d'enseignants, statuts vacataires/titulaires et volumes horaires. |
-| 🎨 **Interface intuitive** | Conçue avec Gradio pour une utilisation sans aucune installation préalable sur votre poste. |
+| **Interrogation en français** | Traduction instantanée de questions métiers en langage naturel vers la base de données, avec contrôle de cohérence. |
+| **Affichage Avec SQL / Sans SQL** | Basculez en un clic entre la vue transparente (avec requête SQL et contrôle) et la vue simplifiée (texte et tableau uniquement). |
+| **Export CSV** | Téléchargez directement les tableaux de résultats au format CSV pour les exploiter dans Excel ou LibreOffice Calc. |
+| **Correction guidée (Feedback)** | Évaluez chaque réponse (Pouce haut / Pouce bas) et demandez une correction ciblée si un filtre ou un détail manque. |
+| **Historique organisé** | Retrouvez vos discussions classées par période dans la barre latérale, renommez-les ou supprimez-les à tout moment. |
+| **Profil & Conformité RGPD** | Consentement explicite à l'inscription, changement de mot de passe, effacement de l'historique et suppression définitive du compte. |
+| **Statut système en temps réel** | Voyants en bas de page indiquant la disponibilité de la base de données (MariaDB) et du serveur IA (Ollama). |
 
 ---
 
-## 🚀 Navigation Rapide
+## Navigation Rapide
 
-* 📥 **[Télécharger le Manuel Utilisateur (PDF)](assets/MANUEL_UTILISATEUR.pdf)** : Version complète et prête à l'impression.
-* 📖 **[Guide de Prise en Main](guide/prise-en-main.md)** : Apprenez à créer votre compte, vous connecter et gérer votre profil.
-* 💬 **[Poser une Question](guide/recherche.md)** : Découvrez comment interroger l'assistant et découvrez des exemples concrets.
-* 💡 **[Bonnes Pratiques](guide/bonnes-pratiques.md)** : Maximisez la précision des réponses fournies par l'assistant.
-* ❓ **[Foire Aux Questions (FAQ)](guide/faq.md)** : Réponses aux questions courantes et astuces de dépannage.
-* 📐 **[Architecture du Projet](projet/architecture.md)** : Détails techniques pour les développeurs et administrateurs.
+* **[Télécharger le Manuel Utilisateur (PDF)](assets/MANUEL_UTILISATEUR.pdf)** : Version complète illustrée, prête à l'impression.
+* **[Guide de Prise en Main](guide/prise-en-main.md)** : Création de compte, connexion, profil, historique et déconnexion.
+* **[Poser une Question](guide/recherche.md)** : Utilisation du chat, modes d'affichage, export CSV, feedback et exemples concrets.
+* **[Bonnes Pratiques](guide/bonnes-pratiques.md)** : Conseils de formulation et limites de l'assistant.
+* **[Foire Aux Questions (FAQ)](guide/faq.md)** : Réponses aux questions courantes et dépannage.
+* **[Architecture du Projet](projet/architecture.md)** : Détails techniques, sécurité et déploiement Docker.
 
 ---
 
-## 👥 L'Équipe Projet
+## L'Équipe Projet
 
 Ce projet est réalisé par les étudiants du BUT Informatique de Calais :
 
 * **Axel NAVE**
-* **Raphael DEROO**
+* **Raphaël DEROO**
 * **Rémy RAMPELBERGHE**
 * **Noa GAILLARD**
 
-🔗 **Liens utiles :**  
+**Liens utiles :**  
 - [Dépôt GitHub du Projet](https://github.com/ChtiAxel/appli_intelligente)  
 - [Tableau de bord Trello](https://trello.com/b/y17crC4E/saeappint)  
 - [Maquettes Figma](https://www.figma.com/design/cfKw4rfIQzc63ogoopWKc4/AppliIntelligent?node-id=23-754)

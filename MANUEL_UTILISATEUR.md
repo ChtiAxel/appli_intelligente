@@ -1,6 +1,6 @@
 # Manuel d'Utilisation - NaturSQL
 
-Bienvenue sur le guide d'utilisation de **NaturSQL**, votre assistant intelligent de consultation des données pédagogiques. Ce guide a été conçu pour vous accompagner pas à pas dans la prise en main de l'application, sans aucun prérequis technique.
+Bienvenue sur le guide d'utilisation de **NaturSQL**, votre assistant intelligent de consultation des données pédagogiques. Ce manuel a été conçu pour vous accompagner pas à pas dans la prise en main de l'application, sans aucun prérequis technique.
 
 ---
 
@@ -12,9 +12,10 @@ Bienvenue sur le guide d'utilisation de **NaturSQL**, votre assistant intelligen
 4. [Guide pas à pas](#section-4)
    - [4.1 Créer un compte utilisateur](#section-4-1)
    - [4.2 Se connecter](#section-4-2)
-   - [4.3 Consulter et modifier son profil](#section-4-3)
-   - [4.4 Poser une question à l'assistant](#section-4-4)
-   - [4.5 Se déconnecter](#section-4-5)
+   - [4.3 Découvrir l'interface et gérer son historique](#section-4-3)
+   - [4.4 Poser une question, choisir l'affichage, exporter et corriger](#section-4-4)
+   - [4.5 Gérer son profil, sa sécurité et ses données (RGPD)](#section-4-5)
+   - [4.6 Se déconnecter](#section-4-6)
 5. [Comment bien formuler ses questions ?](#section-5)
 6. [Exemples de questions types](#section-6)
 7. [Foire Aux Questions (FAQ) & Dépannage](#section-7)
@@ -25,9 +26,9 @@ Bienvenue sur le guide d'utilisation de **NaturSQL**, votre assistant intelligen
 <a id="section-1"></a>
 ## 1. Présentation générale
 
-**NaturSQL** est un outil en ligne intuitif conçu pour faciliter la recherche d'informations sur les enseignements, les enseignants, les plannings et les maquettes pédagogiques de votre établissement.
+**NaturSQL** est un outil en ligne intuitif conçu pour faciliter la recherche d'informations sur les enseignements, les enseignants, les volumes horaires et les maquettes pédagogiques de votre établissement.
 
-Traditionnellement, l'accès à ces informations nécessite de maîtriser des outils informatiques complexes ou de manipuler manuellement de multiples tableurs. Grâce à NaturSQL, il vous suffit de **poser vos questions en français naturel**, comme vous le feriez avec un collègue, pour que l'assistant recherche automatiquement les données exactes et vous formule une réponse claire et synthétique.
+Traditionnellement, l'accès à ces informations nécessite de maîtriser des outils informatiques complexes ou de manipuler de multiples tableurs. Grâce à NaturSQL, il vous suffit de **poser vos questions en français naturel**, comme vous le feriez avec un collègue, pour que l'assistant interroge la base officielle en lecture seule, vérifie la cohérence du résultat et vous restitue une synthèse claire accompagnée d'un tableau exportable en CSV.
 
 ---
 
@@ -36,20 +37,24 @@ Traditionnellement, l'accès à ces informations nécessite de maîtriser des ou
 
 Pour faciliter votre lecture, voici quelques termes simples utilisés dans l'application :
 
-* **Assistant intelligent :** Module logiciel capable de comprendre une question formulée en langage courant et de restituer la réponse correspondante.
-* **Données pédagogiques :** Ensemble des informations enregistrées concernant les cours, matières, enseignants, volumes horaires (CM, TD, TP) et prérequis.
-* **Identifiant :** Nom d'utilisateur unique généré lors de votre inscription (par exemple sous la forme `nom.prenom`), utilisé pour vous connecter.
-* **Session :** Période pendant laquelle vous êtes connecté à l'application en toute sécurité.
+* **Assistant intelligent :** module logiciel hébergé localement qui comprend une question en français courant et restitue la réponse correspondante.
+* **Données pédagogiques :** ensemble des informations enregistrées concernant les cours, matières, enseignants, volumes horaires (CM, TD, TP) et prérequis.
+* **Mode Avec SQL / Sans SQL :** option permettant d'afficher par transparence la requête technique générée ou de la masquer pour ne lire que la réponse en français et le tableau.
+* **Export CSV :** format de fichier standard ouvrable directement dans Microsoft Excel ou LibreOffice Calc.
+* **RGPD :** règlement européen sur la protection des données, garantissant votre consentement, la transparence des traitements et le droit à l'effacement de votre historique ou de votre compte.
 
 ---
 
 <a id="section-3"></a>
 ## 3. Accéder à l'application
 
-Pour utiliser NaturSQL, vous n'avez besoin d'installer aucun logiciel sur votre poste :
-1. Munissez-vous d'un navigateur web récent (Google Chrome, Mozilla Firefox, Microsoft Edge ou Safari).
-2. Saisissez dans la barre d'adresse le lien communiqué par votre administrateur (par exemple : `http://localhost:7860` ou l'adresse intranet dédiée).
-3. La page d'accueil de NaturSQL s'affiche instantanément.
+Pour utiliser NaturSQL, aucune installation n'est nécessaire sur votre poste :
+
+1. Ouvrez un navigateur web récent (Google Chrome, Mozilla Firefox, Microsoft Edge ou Safari).
+2. Saisissez dans la barre d'adresse le lien communiqué par votre administrateur (par exemple : `http://localhost:7860`).
+3. Vérifiez en bas à droite les deux voyants d'état système :
+   - **Base de données (MariaDB) :** doit être **En ligne** (voyant vert) pour vous connecter et accéder à votre historique.
+   - **Serveur IA (Ollama) :** doit être **En ligne** (voyant vert) pour poser de nouvelles questions à l'assistant.
 
 ---
 
@@ -59,100 +64,109 @@ Pour utiliser NaturSQL, vous n'avez besoin d'installer aucun logiciel sur votre 
 <a id="section-4-1"></a>
 ### 4.1 Créer un compte utilisateur
 
-Lors de votre première visite, vous devez vous enregistrer pour accéder aux services.
+Lors de votre première visite, vous devez vous enregistrer pour accéder au service :
 
-1. Sur la page d'accueil, cliquez sur le lien **« Créer un compte »** situé en bas du bloc central.
-2. Remplissez le formulaire avec vos informations :
-   - **Prénom** (ex. : *Jean*)
-   - **Nom** (ex. : *Dupont*)
-   - **Mot de passe** : Choisissez un mot de passe sécurisé (au moins 8 caractères, dont au moins une majuscule, un chiffre et un caractère spécial).
-   - **Confirmer le mot de passe** : Retapez à l'identique votre mot de passe.
-3. Cliquez sur le bouton **« S'inscrire »**.
-4. Un message vous confirme la création du compte et vous rappelle votre identifiant (format : `dupont.jean`).
+1. Sur la page d'accueil, cliquez sur le lien **« Créer un compte »** situé sous le bouton de connexion.
+2. Remplissez le formulaire :
+   - **Prénom** (ex. : *Jean*) et **Nom** (ex. : *Dupont*).
+   - **Mot de passe :** 8 caractères minimum, contenant au moins 1 majuscule, 1 chiffre et 1 caractère spécial. L'icône en forme d'œil permet d'afficher ou masquer votre saisie.
+   - **Confirmer le mot de passe :** saisissez le même mot de passe.
+3. Cochez la case obligatoire **« J'ai lu et j'accepte la politique de confidentialité et les CGU »** (consentement RGPD).
+4. Cliquez sur **« S'inscrire »**.
 
-> 📷 **[Emplacement Capture d'Écran 1]**  
-> *Description : Capture du formulaire d'inscription (Sign Up) avec les champs Prénom, Nom, Mot de passe et le bouton « S'inscrire ».*
+![Formulaire d'inscription NaturSQL](docs/assets/screen/SignUp.png)
 
 ---
 
 <a id="section-4-2"></a>
 ### 4.2 Se connecter
 
-1. Sur le formulaire de connexion (**Sign In**), saisissez :
-   - Votre **Prénom** (ex. : *Jean*).
-   - Votre **Nom** (ex. : *Dupont*).
-   - Votre **Mot de passe**.
-2. Cliquez sur le bouton bleu **« Se connecter »**.
-3. Vous êtes automatiquement redirigé vers votre espace personnel.
+1. Sur le formulaire de connexion (**Sign In**), saisissez votre **Prénom**, votre **Nom** et votre **Mot de passe**.
+2. Cliquez sur **« Se connecter »**.
+3. Vous accédez directement à l'espace de discussion.
 
-> 📷 **[Emplacement Capture d'Écran 2]**  
-> *Description : Capture du formulaire de connexion (Sign In) avec les champs Prénom, Nom et Mot de passe.*
+![Formulaire de connexion NaturSQL](docs/assets/screen/SignIn.png)
 
 ---
 
 <a id="section-4-3"></a>
-### 4.3 Consulter et modifier son profil
+### 4.3 Découvrir l'interface et gérer son historique
 
-Une fois connecté, votre fiche profil vous présente vos informations actuelles.
+L'interface principale est divisée en deux espaces :
 
-1. **Consulter :** Vous visualisez votre nom complet et votre identifiant.
-2. **Modifier ses informations :**
-   - Cliquez sur **« Modifier le profil »**.
-   - Ajustez votre prénom ou votre nom si nécessaire.
-   - Cliquez sur le bouton vert **« Enregistrer »** pour valider les modifications.
+* **Barre latérale (à gauche) :**
+  - **« + Nouvelle conversation » :** démarre une nouvelle discussion vierge.
+  - **Historique par période :** vos discussions sont classées automatiquement (*Aujourd'hui*, *7 derniers jours*, etc.). Cliquez sur un titre pour rouvrir la discussion.
+  - **Menu « ⋯ » :** permet de **Renommer** ou **Supprimer** une conversation précise.
+* **Barre supérieure :** le bouton **« Accueil »** masque ou réaffiche la barre latérale et ramène aux discussions ; le bouton **« Mon Profil »** ouvre votre espace personnel.
 
-> 📷 **[Emplacement Capture d'Écran 3]**  
-> *Description : Capture de la page de profil affichant les informations de l'utilisateur et les boutons « Modifier le profil » et « Déconnexion ».*
+![Interface d'accueil et barre latérale NaturSQL](docs/assets/screen/Chat_Accueil.png)
 
 ---
 
 <a id="section-4-4"></a>
-### 4.4 Poser une question à l'assistant
+### 4.4 Poser une question, choisir l'affichage, exporter et corriger
 
-*(Fonctionnalité principale de recherche de données)*
+1. Saisissez votre question en français dans le champ en bas de l'écran et appuyez sur **Entrée** (ou cliquez sur `↑`).
+2. Choisissez votre mode d'affichage en haut à gauche de la conversation :
+   - **Avec SQL :** affiche la requête SQL générée, la synthèse en français, le contrôle de cohérence (*Réponse vérifiée*) et le tableau de données.
+   - **Sans SQL :** masque le code SQL et les mentions techniques pour une lecture épurée.
+3. **Exporter en CSV :** dès qu'un tableau est retourné, cliquez sur **« Télécharger en CSV »** (en haut à droite) pour l'ouvrir dans un tableur.
+4. **Corriger une réponse (Feedback) :** sous chaque réponse, cliquez sur le **Pouce haut** pour valider ou sur le **Pouce bas** pour ouvrir la barre de correction, préciser votre attente et cliquer sur **« Corriger »**.
 
-1. Dans la zone de conversation, repérez le champ de texte en bas de l'écran.
-2. Saisissez votre question en français courant (voir nos conseils dans la section suivante).
-3. Validez en appuyant sur la touche **Entrée** de votre clavier ou en cliquant sur le bouton **« Envoyer »**.
-4. L'assistant analyse votre demande, consulte la base d'informations et vous répond en quelques instants.
+![Conversation en mode Avec SQL](docs/assets/screen/Chat_AvecSQL.png)
 
-> 📷 **[Emplacement Capture d'Écran 4]**  
-> *Description : Capture de l'écran de discussion avec une question posée dans le champ de saisie et la réponse synthétique affichée dans la bulle de chat.*
+![Conversation en mode Sans SQL](docs/assets/screen/Chat_SansSQL.png)
 
 ---
 
 <a id="section-4-5"></a>
-### 4.5 Se déconnecter
+### 4.5 Gérer son profil, sa sécurité et ses données (RGPD)
 
-Pour préserver la sécurité de vos informations, pensez à vous déconnecter lorsque vous quittez votre poste :
-- Cliquez sur le bouton rouge **« Déconnexion »** accessible depuis votre profil.
+Depuis le bouton **« Mon Profil »** en haut à droite, vous accédez à une page unique regroupant :
+
+1. **Synthèse du compte :** nom, identifiant, nombre de conversations, nombre de questions posées et date d'inscription.
+2. **Informations personnelles :** modifiez votre prénom ou votre nom puis cliquez sur **« Enregistrer »** (ou **« Annuler »**).
+3. **Activité récente :** cliquez sur une discussion récente pour la rouvrir, ou utilisez **« Effacer mon historique »** pour supprimer définitivement toutes vos conversations tout en conservant votre compte.
+4. **Sécurité :** ouvrez **« Changer de mot de passe »** pour définir un nouveau mot de passe.
+5. **Supprimer le compte (RGPD) :** cliquez sur **« Supprimer mon compte »** et confirmez avec votre mot de passe pour effacer définitivement votre compte et toutes vos données associées.
+
+![Page de profil NaturSQL](docs/assets/screen/Profil.png)
+
+---
+
+<a id="section-4-6"></a>
+### 4.6 Se déconnecter
+
+Pour protéger la confidentialité de vos consultations lorsque vous quittez votre poste :
+
+1. Cliquez sur **« Mon Profil »** en haut à droite.
+2. Cliquez sur le bouton rouge **« Se déconnecter »** en haut à droite de la page de profil.
 
 ---
 
 <a id="section-5"></a>
 ## 5. Comment bien formuler ses questions ?
 
-Pour que l'assistant vous réponde de la manière la plus exacte possible, suivez ces quelques recommandations :
-
-- **Soyez précis sur les intitulés :** Mentionnez le nom de la matière, le type de cours ou l'année universitaire si vous la connaissez.
+* **Précisez le contexte :** mentionnez le nom de la matière, le type de cours (CM, TD, TP) ou l'année universitaire.
   - *Moins efficace :* « Qui donne des cours ? »
-  - *Très efficace :* « Quels enseignants interviennent en travaux pratiques (TP) pour la matière Informatique cette année ? »
-- **Évitez les formulations vagues :** Précisez si vous souhaitez une liste de noms, un volume d'heures ou une date.
-- **Posez une seule question à la fois :** Découpez les demandes complexes en deux questions successives.
+  - *Plus efficace :* « Quels enseignants interviennent en travaux pratiques (TP) d'informatique cette année ? »
+* **Posez une question à la fois :** découpez les demandes complexes en deux questions successives.
+* **Utilisez la boucle de correction :** si un filtre manque dans la réponse, cliquez sur le **Pouce bas** et précisez l'ajustement attendu avec **« Corriger »**.
+* **Limites connues :** NaturSQL fonctionne uniquement en **lecture seule** (aucune modification de la base n'est possible), plafonne les résultats à **50 lignes** et les requêtes à **3 secondes**, et ne peut pas deviner des données non encore saisies.
 
 ---
 
 <a id="section-6"></a>
 ## 6. Exemples de questions types
 
-Voici quelques exemples concrets que vous pouvez poser directement à NaturSQL :
-
 | Thème recherché | Exemple de question à poser |
 | :--- | :--- |
 | **Affectation des enseignants** | *« Quels sont les enseignants de TP en informatique ? »* |
+| **Effectifs** | *« Combien d'enseignants y a-t-il au total ? »* |
 | **Volumes horaires** | *« Quel est le volume total d'heures de cours magistraux dispensé par M. Martin ? »* |
 | **Enseignants vacataires** | *« Donne-moi la liste des enseignants vacataires intervenant au département. »* |
-| **Maquettes et matières** | *« Quelles sont les matières dispensées au semestre 1 ? »* |
+| **Maquettes et modules** | *« Combien y a-t-il de modules au total ? »* |
 | **Prérequis pédagogiques** | *« Quels sont les prérequis nécessaires pour suivre le module d'algorithmique avancée ? »* |
 
 ---
@@ -160,25 +174,25 @@ Voici quelques exemples concrets que vous pouvez poser directement à NaturSQL :
 <a id="section-7"></a>
 ## 7. Foire Aux Questions (FAQ) & Dépannage
 
-### L'assistant indique ne pas avoir compris ma question ou ne trouve aucun résultat.
-> **Solution :** Essayez de reformuler votre phrase en utilisant des termes plus simples (par exemple en précisant le nom exact d'une matière ou en écrivant « Travaux Dirigés » au lieu d'abréviations ambiguës).
+### Le voyant « Serveur IA (Ollama) » est rouge (Indisponible) en bas de page.
+> **Solution :** le serveur IA local n'est pas joignable (maintenance ou absence d'accès au réseau interne de l'IUT). Vous pouvez consulter votre historique, mais il faut attendre que le voyant repasse au vert pour poser de nouvelles questions.
 
-### La réponse semble incomplète ou ne correspond pas à ce que j'attendais.
-> **Solution :** L'assistant base ses réponses exclusivement sur les données enregistrées dans la base de l'établissement. Si une information n'a pas encore été saisie pour l'année scolaire en cours, elle ne pourra pas être devinée. N'hésitez pas à préciser l'année scolaire souhaitée (ex. : *« pour l'année 2024-2025 »*).
+### L'assistant ne trouve aucun résultat ou la réponse est incomplète.
+> **Solution :** vérifiez l'orthographe des noms et matières, précisez l'année scolaire (ex. : *« 2024-2025 »*) ou cliquez sur le **Pouce bas** pour préciser le filtre attendu via **« Corriger »**.
 
-### J'ai oublié mon identifiant de connexion.
-> **Solution :** Votre identifiant correspond à la structure `nom.prenom` saisie lors de votre enregistrement (en minuscules). En cas de doute, contactez le support informatique.
+### L'assistant bloque ma demande avec un message de sécurité.
+> **Solution :** par mesure de protection des données, toute tentative de modification ou de suppression est bloquée automatiquement. Reformulez votre demande sous forme de simple consultation.
 
-### Que faire si un message d'erreur s'affiche lors de la connexion ?
-> **Solution :** Vérifiez que vous avez correctement saisi votre mot de passe en respectant les majuscules et minuscules. Si le problème persiste, rafraîchissez la page (touche `F5`).
+### Je n'arrive pas à me connecter ou à m'inscrire.
+> **Solution :** utilisez bien votre **Prénom** et votre **Nom** (pas d'adresse e-mail), vérifiez la saisie grâce à l'icône œil et, lors de l'inscription, assurez-vous d'avoir coché la case RGPD et respecté les règles du mot de passe (8 caractères min., 1 majuscule, 1 chiffre, 1 caractère spécial).
 
 ---
 
 <a id="section-8"></a>
 ## 8. Assistance et contact
 
-Si vous rencontrez une difficulté non répertoriée dans ce guide ou pour toute demande d'évolution, vous pouvez contacter l'équipe support :
+Si vous rencontrez une difficulté non répertoriée dans ce manuel ou pour toute demande d'évolution :
 
 * **Support pédagogique & technique :** `support-pedagogie@iut-calais.fr`
-* **Équipe de développement :** Axel Nave, Raphael Deroo, Rémy Rampelberghe, Noa Gaillard
-* **Disponibilité :** Du lundi au vendredi, de 8h30 à 17h30
+* **Équipe de développement :** Axel Nave, Raphaël Deroo, Rémy Rampelberghe, Noa Gaillard
+* **Disponibilité :** du lundi au vendredi, de 8h30 à 17h30

@@ -23,8 +23,26 @@ def get_base64_logo():
             return base64.b64encode(f.read()).decode("utf-8")
     return ""
 
+def inline_local_images(html_content: str) -> str:
+    """Convertit les balises <img src='...'> locales en data URI base64 pour Playwright."""
+    def _replace(match):
+        prefix, src, suffix = match.group(1), match.group(2), match.group(3)
+        if src.startswith(("http://", "https://", "data:")):
+            return match.group(0)
+        img_path = os.path.normpath(os.path.join(ROOT_DIR, src))
+        if not os.path.exists(img_path):
+            return match.group(0)
+        ext = os.path.splitext(img_path)[1].lower().lstrip(".")
+        mime = "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext or 'png'}"
+        with open(img_path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("utf-8")
+        return f'{prefix}data:{mime};base64,{b64}{suffix}'
+
+    return re.sub(r'(<img\s+[^>]*src=")([^"]+)(")', _replace, html_content)
+
 def format_custom_blocks(html_content: str) -> str:
     """Améliore le rendu des blocs d'encarts de captures d'écran et citations."""
+    html_content = inline_local_images(html_content)
     # Transformer les citations de captures d'écran en cartes visuelles dédiées
     pattern = r'<blockquote>\s*<p>📷 <strong>\[(.*?)\]<\/strong><br \/>\s*<em>(.*?)<\/em><\/p>\s*<\/blockquote>'
     replacement = r'''
@@ -239,6 +257,20 @@ def build_html():
             font-size: 9pt;
         }}
 
+        /* Images intégrées (captures d'écran) */
+        .content-body img {{
+            max-width: 100%;
+            max-height: 180mm;
+            width: auto;
+            height: auto;
+            display: block;
+            margin: 14px auto;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+            page-break-inside: avoid;
+        }}
+
         /* Ligne de séparation */
         hr {{
             border: none;
@@ -263,7 +295,7 @@ def build_html():
         {logo_img}
         <h1 class="cover-title">NaturSQL</h1>
         <div class="cover-subtitle">Manuel d'Utilisation Officiel</div>
-        <div class="cover-badge">Version 1.0 — Public Non Technique</div>
+        <div class="cover-badge">Version 2.0 - Public Non Technique</div>
 
         <p style="max-width: 500px; color: #4b5563; font-size: 10.5pt; line-height: 1.7; margin-bottom: 40px;">
             Guide pratique pour l'interrogation en langage naturel des bases de données pédagogiques (services enseignants, maquettes de cours et prérequis).

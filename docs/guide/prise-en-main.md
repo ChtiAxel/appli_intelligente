@@ -6,89 +6,84 @@ Ce guide vous accompagne pas à pas dans vos premiers pas sur **NaturSQL**. Aucu
 
 ## 1. Accéder à l'application
 
-NaturSQL est une application web accessible depuis n'importe quel ordinateur connecté au réseau de l'établissement ou à votre environnement local.
+NaturSQL est une application web accessible depuis n'importe quel navigateur récent (Google Chrome, Mozilla Firefox, Microsoft Edge ou Safari).
 
-1. Ouvrez votre navigateur internet favori (Google Chrome, Mozilla Firefox, Microsoft Edge, Safari).
-2. Entrez l'adresse de l'application fournie par votre administrateur (ex. : `http://localhost:7860`).
-3. L'écran d'accueil s'affiche.
+1. Entrez dans la barre d'adresse le lien communiqué par votre administrateur (ex. : `http://localhost:7860`).
+2. L'écran de connexion s'affiche.
+3. En bas à droite de la page, deux voyants indiquent en temps réel l'état des services :
+   - **Base de données (MariaDB)** : doit être **En ligne** (voyant vert) pour vous connecter et consulter vos données.
+   - **Serveur IA (Ollama)** : doit être **En ligne** (voyant vert) pour poser de nouvelles questions à l'assistant.
 
 ---
 
 ## 2. Créer son compte (Sign Up)
 
-Si vous utilisez l'application pour la première fois, vous devez créer un compte utilisateur :
+Lors de votre première visite, vous devez créer un compte utilisateur :
 
-1. Sur l'écran d'accueil, cliquez sur le lien **« Créer un compte »** situé sous le formulaire.
-2. Complétez les champs demandés :
-   - **Prénom** : Votre prénom (ex. : *Jean*).
-   - **Nom** : Votre nom de famille (ex. : *Dupont*).
-   - **Mot de passe** : Choisissez un mot de passe robuste (au minimum 8 caractères, comprenant une majuscule, un chiffre et un caractère spécial).
-   - **Confirmer le mot de passe** : Retapez exactement le même mot de passe.
-3. Cliquez sur le bouton bleu **« S'inscrire »**.
-4. Un message de confirmation s'affiche. Vous pouvez maintenant vous connecter !
+1. Sur l'écran d'accueil, cliquez sur le lien **« Créer un compte »** situé sous le bouton de connexion.
+2. Remplissez le formulaire :
+   - **Prénom** : votre prénom (ex. : *Jean*).
+   - **Nom** : votre nom de famille (ex. : *Dupont*).
+   - **Mot de passe** : au moins 8 caractères, incluant au minimum 1 majuscule, 1 chiffre et 1 caractère spécial. L'icône en forme d'œil à droite du champ permet d'afficher ou de masquer votre saisie.
+   - **Confirmer le mot de passe** : saisissez le même mot de passe une seconde fois.
+3. Cochez la case obligatoire **« J'ai lu et j'accepte la politique de confidentialité et les CGU »** (consentement RGPD).
+4. Cliquez sur **« S'inscrire »**.
+5. Un message confirme la création de votre compte et vous ramène sur l'écran de connexion.
 
-!!! note "📸 Capture d'écran : Inscription"
-    > **[Prendre la capture d'écran de la page Sign Up ici](http://localhost:7860)**  
-    > *(Remplacez ce texte par l'image MkDocs une fois hébergée)*
+![Formulaire d'inscription NaturSQL](../assets/screen/SignUp.png)
 
 ---
 
 ## 3. Se connecter (Sign In)
 
-Une fois votre compte créé, connectez-vous pour accéder aux fonctionnalités de recherche :
+Une fois votre compte créé :
 
-1. Sur le formulaire de connexion (**Sign In**) :
-   - Saisissez votre **Prénom** (ex. : *Jean*).
-   - Saisissez votre **Nom** (ex. : *Dupont*).
-   - Saisissez votre **Mot de passe**.
-2. Cliquez sur le bouton **« Se connecter »**.
-3. Vous êtes immédiatement redirigé vers l'interface de conversation.
+1. Saisissez votre **Prénom**, votre **Nom** et votre **Mot de passe** (avec l'icône œil disponible pour vérifier la saisie).
+2. Cliquez sur **« Se connecter »**.
+3. Vous accédez directement à l'espace de conversation.
 
-!!! note "📸 Capture d'écran : Connexion"
-    > **[Prendre la capture d'écran de la page Sign In ici](http://localhost:7860)**  
-    > *(Remplacez ce texte par l'image MkDocs)*
+![Formulaire de connexion NaturSQL](../assets/screen/SignIn.png)
 
 ---
 
-## 4. Consulter et modifier son profil
+## 4. Découvrir l'interface principale et l'historique
 
-Dès votre connexion, vous pouvez accéder à votre profil en haut à droite :
+Une fois connecté, l'écran est organisé en trois zones :
 
-1. Cliquez sur **« Mon Profil »**.
-2. **Modifier vos informations** :
-   - Cliquez sur le bouton **« Modifier le profil »**.
-   - Deux champs apparaissent pour ajuster votre prénom et votre nom.
-   - Cliquez sur le bouton bleu **« Enregistrer »** pour sauvegarder les modifications.
-3. Cliquez sur **« Retour aux conversations »** pour revenir à l'assistant.
+* **La barre supérieure** : affiche votre nom au centre et deux boutons à droite (**Accueil** pour ouvrir/fermer la barre latérale ou revenir aux discussions, et **Mon Profil**).
+* **La barre latérale (à gauche)** :
+  - Le bouton **« + Nouvelle conversation »** démarre une discussion vierge.
+  - Vos anciennes discussions sont regroupées automatiquement par période (*Aujourd'hui*, *7 derniers jours*, etc.). Cliquez sur une discussion pour la rouvrir.
+  - Le menu **« ⋯ »** au bout de chaque ligne permet de **Renommer** ou **Supprimer** une discussion.
+  - Les métriques de la discussion en cours (nombre de requêtes mesurées, total de tokens Ollama et temps moyen de traitement) y sont également affichées lorsqu'elles sont disponibles.
+* **La zone de conversation (à droite)** :
+  - En haut, le sélecteur **Avec SQL / Sans SQL** et le bouton **Télécharger en CSV** (actif dès qu'une réponse contient un tableau de données).
+  - Au centre, la fenêtre d'échange avec l'assistant (chaque réponse indique aussi son temps de traitement et les tokens utilisés lorsqu'ils sont disponibles).
+  - En bas, le champ de saisie et le bouton d'envoi (`↑`).
 
-!!! note "📸 Capture d'écran : Page de profil"
-    > **[Prendre la capture d'écran de la page Profil ici](http://localhost:7860)**  
-    > *(Remplacez ce texte par l'image MkDocs)*
+![Interface d'accueil et barre latérale NaturSQL](../assets/screen/Chat_Accueil.png)
 
 ---
 
-## 5. Utiliser le Chatbot et l'Historique (Sidebar)
+## 5. Gérer son profil, sa sécurité et ses données (RGPD)
 
-L'interface de conversation est divisée en deux parties : **la Sidebar (à gauche)** et **le Chatbot (à droite)**.
+Cliquez sur **« Mon Profil »** en haut à droite pour ouvrir votre espace personnel. Il regroupe quatre sections sur une colonne :
 
-### Le Chatbot
-1. Dans le champ de texte en bas à droite, saisissez votre question. 
-2. Validez en cliquant sur le bouton d'envoi.
-3. L'assistant vous répondra avec un bloc de code SQL (la requête générée en transparence) et la réponse en texte clair.
-4. Chaque réponse indique le temps du traitement de la requête et les tokens Ollama lorsqu'ils sont disponibles. La Sidebar affiche aussi le nombre de requêtes mesurées, le total de tokens et le temps moyen de la discussion.
+1. **Synthèse du compte** : affiche vos initiales, votre nom, votre identifiant, le nombre de conversations, le nombre de questions posées et votre date d'inscription.
+2. **Informations personnelles** : modifiez directement votre **Prénom** ou votre **Nom**, puis cliquez sur **« Enregistrer »** (ou **« Annuler »**). Ces informations servent aussi à votre connexion.
+3. **Activité récente** : liste vos dernières discussions (cliquables pour les rouvrir). Le bouton **« Effacer mon historique »** permet de supprimer définitivement toutes vos discussions tout en conservant votre compte (une confirmation est demandée).
+4. **Sécurité** : dépliez **« Changer de mot de passe »**, saisissez votre mot de passe actuel puis votre nouveau mot de passe (avec confirmation) et cliquez sur **« Mettre à jour le mot de passe »**.
+5. **Supprimer le compte (RGPD)** : le bouton rouge **« Supprimer mon compte »** efface définitivement votre compte, vos conversations et l'ensemble de vos données associées après confirmation par mot de passe. Cette action est irréversible.
 
-### La Sidebar (Historique)
-1. **Nouvelle discussion :** Cliquez sur le bouton **« + »** pour recommencer à zéro.
-2. **Rechercher :** Utilisez la barre "Search" pour filtrer et retrouver une ancienne conversation.
-3. **Consulter l'historique :** Cliquez sur une des discussions listées pour la recharger.
+Pour revenir aux discussions, cliquez sur **« ← Retour aux conversations »** en haut à gauche.
 
-!!! note "📸 Capture d'écran : Interface globale"
-    > **[Prendre la capture d'écran de l'interface de chat complète ici](http://localhost:7860)**  
-    > *(Remplacez ce texte par l'image MkDocs)*
+![Page de profil NaturSQL](../assets/screen/Profil.png)
 
 ---
 
 ## 6. Se déconnecter
 
-Pour protéger la confidentialité de vos consultations, déconnectez-vous en fin de session :
-* Depuis l'interface, cliquez sur **« Mon Profil »** puis sur le bouton rouge **« Déconnexion »**.
+Pour sécuriser votre session lorsque vous quittez votre poste :
+
+1. Cliquez sur **« Mon Profil »** en haut à droite.
+2. Cliquez sur le bouton rouge **« Se déconnecter »** situé en haut à droite de la page de profil.

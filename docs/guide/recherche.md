@@ -1,31 +1,58 @@
 # Poser une Question à l'Assistant
 
-L'assistant NaturSQL a été conçu pour répondre à vos interrogations quotidiennes concernant les cours, les enseignants et les emplois du temps universitaires.
+L'assistant NaturSQL a été conçu pour répondre à vos interrogations quotidiennes concernant les cours, les enseignants, les volumes horaires et les maquettes pédagogiques.
 
 ---
 
-## 💬 Comment poser une question ?
+## Comment poser une question ?
 
-1. Rendez-vous sur l'écran principal de discussion (**Chat**).
-2. Dans le champ de texte situé en bas de l'écran, tapez votre question en français naturel.
-3. Validez en appuyant sur la touche **Entrée** ou en cliquant sur l'icône **Envoyer**.
-4. L'assistant analyse votre demande, effectue la recherche dans la base de données et formule une réponse claire en quelques secondes.
-
-!!! note "Emplacement Capture d'Écran : Espace de discussion"
-    > **[Capture d'écran à insérer]**  
-    > *Visuel attendu : Fenêtre de discussion avec une question posée dans le champ texte et la réponse de l'assistant dans la bulle de conversation.*
+1. Depuis l'espace de discussion, saisissez votre question en français courant dans le champ en bas de l'écran (*« Posez votre question sur les enseignements... »*).
+2. Validez en appuyant sur la touche **Entrée** ou en cliquant sur le bouton d'envoi (`↑`).
+3. L'assistant analyse votre demande, interroge la base de données en lecture seule, vérifie la cohérence des résultats et affiche sa réponse.
 
 ---
 
-## 💡 Exemples de questions types
+## Choisir son mode d'affichage (Avec SQL / Sans SQL)
 
-Pour vous inspirer, voici une sélection de requêtes courantes que l'assistant maîtrise parfaitement :
+Au-dessus de la conversation, deux boutons permettent d'adapter l'affichage en un clic, sans relancer la requête :
+
+* **Mode « Avec SQL »** : affiche la requête SQL générée par transparence, la synthèse en français, l'indicateur de vérification (*« Réponse vérifiée : cohérente avec les données obtenues »*) et le tableau de résultats.
+* **Mode « Sans SQL »** : masque le code SQL et les mentions techniques de contrôle pour ne garder que la réponse rédigée et le tableau de données. Ce mode est idéal pour un public non technique.
+
+=== "Vue Avec SQL (complète)"
+
+    ![Conversation en mode Avec SQL](../assets/screen/Chat_AvecSQL.png)
+
+=== "Vue Sans SQL (simplifiée)"
+
+    ![Conversation en mode Sans SQL](../assets/screen/Chat_SansSQL.png)
+
+---
+
+## Exporter les résultats en CSV
+
+Dès qu'une réponse renvoie un tableau de résultats, le bouton **« Télécharger en CSV »** (en haut à droite de la zone de chat) devient actif. Cliquez dessus pour enregistrer les données sur votre ordinateur et les ouvrir directement dans Microsoft Excel ou LibreOffice Calc.
+
+---
+
+## Corriger une réponse (Feedback utilisateur)
+
+Sous chaque réponse de l'assistant figurent deux icônes d'évaluation :
+
+* **Pouce haut** : valide que la réponse correspond à votre besoin.
+* **Pouce bas** : ouvre une barre de correction juste au-dessus du champ de saisie. Décrivez brièvement ce qui ne convient pas (ex. : *« Ne garde que les séances de TP »* ou *« Filtre sur l'année 2025-2026 »*), puis cliquez sur **« Corriger »**. L'assistant relance alors une génération corrigée en tenant compte de votre précision.
+
+---
+
+## Exemples de questions types
+
+Voici quelques requêtes courantes que vous pouvez poser directement à NaturSQL :
 
 === "Affectation des enseignants"
 
     * *« Quels sont les enseignants de TP en informatique ? »*
     * *« Qui assure les cours magistraux de bases de données au semestre 2 ? »*
-    * *« Donne-moi la liste des enseignants intervenant en mathématiques cette année. »*
+    * *« Combien d'enseignants y a-t-il au total ? »*
 
 === "Volumes horaires & Services"
 
@@ -38,17 +65,17 @@ Pour vous inspirer, voici une sélection de requêtes courantes que l'assistant 
     * *« Quels sont les enseignants ayant le statut de vacataire ? »*
     * *« Donne-moi les vacataires qui interviennent dans les matières du BUT 2. »*
 
-=== "Maquettes & Prérequis"
+=== "Maquettes & Modules"
 
+    * *« Combien y a-t-il de modules au total ? »*
     * *« Quelles sont les matières enseignées au cours du semestre 1 ? »*
-    * *« Quels sont les prérequis obligatoires pour s'inscrire au cours d'intelligence artificielle ? »*
-    * *« Combien d'heures d'anglais sont programmées sur l'année scolaire 2024-2025 ? »*
+    * *« Quels sont les prérequis obligatoires pour suivre le module d'algorithmique avancée ? »*
 
 ---
 
-## 🔍 Comment fonctionne l'assistant en coulisses ?
+## Comment fonctionne l'assistant en coulisses ?
 
-Vous n'avez pas besoin de comprendre la technique pour utiliser l'application, mais voici les grandes étapes de traitement :
+Vous n'avez pas besoin de maîtriser la technique pour utiliser NaturSQL, mais voici les étapes exécutées automatiquement à chaque question :
 
 ```mermaid
 sequenceDiagram
@@ -59,13 +86,13 @@ sequenceDiagram
     participant BDD as Base de Données
 
     User->>Gradio: Pose sa question en français
-    Gradio->>LLM: Transmet la question avec le schéma des données
-    LLM->>BDD: Génère et exécute la requête sécurisée
-    BDD-->>LLM: Renvoie les lignes de résultats
-    LLM-->>Gradio: Reformule les résultats en une réponse claire
-    Gradio-->>User: Affiche la réponse synthétique
+    Gradio->>LLM: Transmet la question avec le schéma seul (sans données personnelles)
+    LLM->>BDD: Génère, contrôle et exécute une requête SELECT en lecture seule
+    BDD-->>LLM: Renvoie les lignes de résultats (50 max, timeout 3s)
+    LLM-->>Gradio: Vérifie la cohérence et reformule en français clair
+    Gradio-->>User: Affiche la synthèse, le tableau et active l'export CSV
 ```
 
-1. **Compréhension** : Le modèle d'intelligence artificielle lit votre question et en extrait l'intention métier.
-2. **Recherche ciblée** : Une requête d'interrogation sécurisée en lecture seule est envoyée à la base de données de l'établissement.
-3. **Synthèse** : Les données brutes récupérées sont traduites en une phrase naturelle et directement exploitable.
+1. **Compréhension** : le modèle IA analyse votre question à partir du seul schéma de la base.
+2. **Contrôle et exécution sécurisée** : la requête est validée en lecture seule (`SELECT`), exécutée avec un délai maximal de 3 secondes et limitée à 50 lignes.
+3. **Vérification et synthèse** : l'assistant vérifie que la réponse reste cohérente avec les données retournées, puis l'affiche en français clair.
