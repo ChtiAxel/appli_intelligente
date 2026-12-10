@@ -487,11 +487,16 @@ class LLMClient:
                 "Une synthèse précédente était incohérente avec les données : "
                 f"{correction}. Corrige ce point en t'appuyant uniquement sur les résultats."
             )
+        kwargs: dict[str, Any] = {
+            "system": SUMMARY_SYSTEM_PROMPT,
+            "options": {"temperature": 0, "num_predict": 512},
+            "think": False,
+        }
+        if isinstance(self.client, AsyncOllamaClient):
+            kwargs["fail_on_length"] = False
         response = await self.client.generate(
             json.dumps(payload, ensure_ascii=False, default=str),
-            system=SUMMARY_SYSTEM_PROMPT,
-            options={"temperature": 0, "num_predict": 512},
-            think=False,
+            **kwargs,
         )
         if not response.strip():
             raise OllamaResponseError("L'IA n'a renvoyé aucune synthèse des résultats.")

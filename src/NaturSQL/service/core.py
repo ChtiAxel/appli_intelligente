@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import itertools
 import logging
+import math
 import re
 import threading
 import time
@@ -49,7 +51,7 @@ ALLOWED_TABLES = {
 }
 
 FORBIDDEN_SQL = re.compile(
-    r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|REPLACE|GRANT|REVOKE|"
+    r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|REPLACE(?!\s*\()|GRANT|REVOKE|"
     r"CALL|SET|EXEC|EXECUTE|RENAME|LOCK|UNLOCK|FLUSH|KILL|SHUTDOWN|LOAD_FILE|OUTFILE|DUMPFILE|"
     r"LOAD|INFILE|SHARE|INTO)\b",
     re.IGNORECASE,
@@ -58,7 +60,7 @@ FORBIDDEN_SQL = re.compile(
 FORBIDDEN_SYSTEM_PATTERNS = re.compile(
     r"\b(information_schema|performance_schema|mysql)\b"
     r"|(?:\b|`)(sys)(?:\b|`)\s*\."
-    r"|\b(comptes?|utilisateurs?|privileges_utilisateurs|conversations|messages|learned_rules)\b",
+    r"|(?<!\bAS )\b(comptes?|utilisateurs?|privileges_utilisateurs|conversations|messages|learned_rules)\b",
     re.IGNORECASE,
 )
 
@@ -381,7 +383,8 @@ def validate_read_only_sql(sql: str) -> str:
         raise ValueError("Une seule requete SQL est autorisee.")
     if FORBIDDEN_SQL.search(masked):
         raise ValueError("La requete contient une operation SQL interdite.")
-    if FORBIDDEN_SYSTEM_PATTERNS.search(masked):
+    compact = re.sub(r"\s+", " ", masked)
+    if FORBIDDEN_SYSTEM_PATTERNS.search(compact):
         raise ValueError("L'accès aux tables système ou sensibles est interdit.")
     return cleaned
 
@@ -591,7 +594,12 @@ def _normalized_value(value: Any) -> str:
     if isinstance(value, bool):
         value = int(value)
     if isinstance(value, (int, float, Decimal)):
-        number = round(float(value), 4)
+        number = float(value)
+        if math.isnan(number) or math.isinf(number):
+            return str(number)
+        number = round(number, 4)
+        if number == 0:
+            number = 0.0
         return f"{number:.4f}".rstrip("0").rstrip(".")
     if isinstance(value, (datetime, date)):
         return value.isoformat()
@@ -604,12 +612,92 @@ def results_match(rows_a: list[dict[str, Any]], rows_b: list[dict[str, Any]]) ->
     """Vrai si deux résultats contiennent les mêmes données.
 
     Les noms de colonnes (alias), l'ordre des colonnes et l'ordre des lignes sont
-    ignorés ; les nombres sont comparés arrondis (12 = 12.0 = Decimal('12.00')).
+    ignorés tout en préservant l'association cohérente entre colonnes sur toutes les
+    lignes ; les nombres sont comparés arrondis (12 = 12.0 = Decimal('12.00')).
     """
-    def canonical(rows: list[dict[str, Any]]) -> list[tuple[str, ...]]:
-        return sorted(tuple(sorted(_normalized_value(v) for v in row.values())) for row in rows)
+    if len(rows_a) != len(rows_b):
+        return False
+    if not rows_a:
+        return True
 
-    return canonical(rows_a) == canonical(rows_b)
+    keys_a = list(rows_a[0].keys())
+    keys_b = list(rows_b[0].keys())
+    if len(keys_a) != len(keys_b):
+        return False
+
+    norm_keys_a = [k.casefold() for k in keys_a]
+    norm_keys_b = [k.casefold() for k in keys_b]
+
+    # Si les deux requêtes exposent exactement les mêmes noms de colonnes,
+    # comparer colonne par colonne (évite de valider deux colonnes inversées).
+    if len(set(norm_keys_a)) == len(norm_keys_a) and set(norm_keys_a) == set(norm_keys_b):
+        key_map_a = {k.casefold(): k for k in keys_a}
+        key_map_b = {k.casefold(): k for k in keys_b}
+        ordered = sorted(key_map_a)
+        canon_a = sorted(
+            tuple(_normalized_value(row.get(key_map_a[col])) for col in ordered)
+            for row in rows_a
+        )
+        canon_b = sorted(
+            tuple(_normalized_value(row.get(key_map_b[col])) for col in ordered)
+            for row in rows_b
+        )
+        return canon_a == canon_b
+
+    # Alias différents : trouver une bijection de colonnes cohérente sur toutes les lignes.
+    mat_a = [[_normalized_value(row.get(k)) for k in keys_a] for row in rows_a]
+    mat_b = [[_normalized_value(row.get(k)) for k in keys_b] for row in rows_b]
+    num_cols = len(keys_a)
+
+    # Associer d'abord les colonnes qui partagent le même nom (insensible à la casse).
+    idx_b_by_name: dict[str, list[int]] = {}
+    for j, name in enumerate(norm_keys_b):
+        idx_b_by_name.setdefault(name, []).append(j)
+
+    locked: list[tuple[int, int]] = []
+    used_b: set[int] = set()
+    unmatched_a: list[int] = []
+    for i, name in enumerate(norm_keys_a):
+        candidates = [j for j in idx_b_by_name.get(name, []) if j not in used_b]
+        if len(candidates) == 1 and norm_keys_a.count(name) == 1:
+            locked.append((i, candidates[0]))
+            used_b.add(candidates[0])
+        else:
+            unmatched_a.append(i)
+    unmatched_b = [j for j in range(num_cols) if j not in used_b]
+
+    # Vérifier que chaque colonne non appariée a bien un multiset de valeurs compatible.
+    sig_a = {i: tuple(sorted(row[i] for row in mat_a)) for i in unmatched_a}
+    sig_b = {j: tuple(sorted(row[j] for row in mat_b)) for j in unmatched_b}
+    if sorted(sig_a.values()) != sorted(sig_b.values()):
+        return False
+
+    # Grouper par signature de colonne pour limiter les permutations aux seules égalités.
+    groups_a: dict[tuple[str, ...], list[int]] = {}
+    groups_b: dict[tuple[str, ...], list[int]] = {}
+    for i in unmatched_a:
+        groups_a.setdefault(sig_a[i], []).append(i)
+    for j in unmatched_b:
+        groups_b.setdefault(sig_b[j], []).append(j)
+
+    # Construire les correspondances possibles entre colonnes non appariées.
+    group_choices = []
+    for sig, cols_a in groups_a.items():
+        cols_b = groups_b[sig]
+        if len(cols_a) <= 6:
+            group_choices.append([list(zip(cols_a, perm)) for perm in itertools.permutations(cols_b)])
+        else:
+            group_choices.append([list(zip(cols_a, cols_b))])
+
+    for combo in itertools.product(*group_choices):
+        pairs = locked + [pair for chunk in combo for pair in chunk]
+        order_a = [i for i, _ in pairs]
+        order_b = [j for _, j in pairs]
+        canon_a = sorted(tuple(row[i] for i in order_a) for row in mat_a)
+        canon_b = sorted(tuple(row[j] for j in order_b) for row in mat_b)
+        if canon_a == canon_b:
+            return True
+    return False
 
 
 @dataclass(frozen=True, slots=True)

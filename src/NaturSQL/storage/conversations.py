@@ -109,12 +109,18 @@ class ConversationStorage:
                 """
                 CREATE TABLE IF NOT EXISTS conversations (
                     id          INT AUTO_INCREMENT PRIMARY KEY,
-                    nom_util    VARCHAR(50)  NOT NULL,
+                    nom_util    VARCHAR(255) NOT NULL,
                     title       VARCHAR(255) NOT NULL DEFAULT 'Nouvelle conversation',
                     created_at  TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
+            try:
+                cursor.execute(
+                    "ALTER TABLE conversations MODIFY COLUMN nom_util VARCHAR(255) NOT NULL"
+                )
+            except Exception:
+                pass
             cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS messages (
