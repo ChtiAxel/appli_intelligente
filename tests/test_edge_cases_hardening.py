@@ -4,15 +4,26 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from decimal import Decimal
-from unittest.mock import patch
+import os
+from unittest.mock import MagicMock, patch
 
+import pymysql
 import pytest
 
+from NaturSQL import ui_gradio
 from NaturSQL.ollama_client.async_client import AsyncOllamaClient
-from NaturSQL.ollama_client.llm import LLMClient
+from NaturSQL.ollama_client.llm import (
+    LLMClient,
+    _parse_arbitration,
+    _parse_verification,
+    _strip_markdown_fence,
+)
 from NaturSQL.ollama_client.ollama_wrapper_iut import OllamaResponseError
 from NaturSQL.service import core
+from NaturSQL.service.auth import AuthService
 from NaturSQL.storage.conversations import ConversationStorage
+from NaturSQL.storage.db import enforce_sql_limit, strip_sql_comments
+from NaturSQL.storage.users import User, UserAlreadyExistsError, UserStorage
 
 
 # =====================================================================
@@ -131,3 +142,134 @@ async def test_generate_sql_still_rejects_length_truncation(fake_ollama):
 
     with pytest.raises(OllamaResponseError, match="interrompue"):
         await llm.generate_sql("Quels cours ?", "TABLE details: id_cours varchar")
+
+
+# =====================================================================
+# F11 - enforce_sql_limit() : UNION avec LIMIT sur la première branche
+# =====================================================================
+
+
+def test_enforce_sql_limit_adds_global_limit_after_union_with_local_limit():
+    sql = "SELECT nom_ens FROM details LIMIT 10 UNION SELECT nom_ens FROM enseignants"
+    assert (
+        enforce_sql_limit(sql, max_rows=50)
+        == "SELECT nom_ens FROM details LIMIT 10 UNION SELECT nom_ens FROM enseignants LIMIT 50"
+    )
+
+
+def test_enforce_sql_limit_caps_trailing_union_limit_not_first_branch():
+    sql = "SELECT nom_ens FROM details LIMIT 10 UNION ALL SELECT nom_ens FROM enseignants LIMIT 200"
+    assert (
+        enforce_sql_limit(sql, max_rows=50)
+        == "SELECT nom_ens FROM details LIMIT 10 UNION ALL SELECT nom_ens FROM enseignants LIMIT 50"
+    )
+
+
+def test_enforce_sql_limit_keeps_valid_trailing_union_limit():
+    sql = "SELECT nom_ens FROM details UNION SELECT nom_ens FROM enseignants LIMIT 20"
+    assert enforce_sql_limit(sql, max_rows=50) == sql
+
+
+# =====================================================================
+# F6 - Parsing JSON (arbitrage/vérif) et blocs Markdown avec prose
+# =====================================================================
+
+
+def test_parse_arbitration_handles_extra_braces_and_choice_case():
+    arb = _parse_arbitration('Note {1}: {"choix": " a ", "raison": "ok"} (fin {2})')
+    assert arb.choice == "A"
+    assert arb.reason == "ok"
+
+
+def test_parse_arbitration_handles_uppercase_ambigu():
+    arb = _parse_arbitration('{"choix": "AMBIGU", "question_precision": "TP seuls ?"}')
+    assert arb.choice == "ambigu"
+
+
+def test_parse_verification_handles_extra_braces():
+    ver = _parse_verification('Analyse {brut}: {"coherent": true, "probleme": ""}')
+    assert ver.coherent is True
+
+
+def test_strip_markdown_fence_extracts_sql_after_prose():
+    raw = "Voici la requête demandée :\n```sql\nSELECT * FROM details\n```"
+    assert _strip_markdown_fence(raw) == "SELECT * FROM details"
+
+
+# =====================================================================
+# F7 - AuthService : update_profile doublon + validation role register
+# =====================================================================
+
+
+def test_user_storage_update_profile_translates_integrity_error():
+    cursor = MagicMock()
+    cursor.execute.side_effect = pymysql.err.IntegrityError(1062, "Duplicate entry")
+
+    @contextmanager
+    def fake_tx():
+        yield cursor
+
+    with patch("NaturSQL.storage.users.db.transaction", fake_tx):
+        with pytest.raises(UserAlreadyExistsError):
+            UserStorage().update_profile("Jean", "Dupont", "Alice", "Martin")
+
+
+def test_auth_service_update_profile_handles_duplicate_gracefully():
+    storage = MagicMock()
+    storage.update_profile.side_effect = UserAlreadyExistsError("Alice Martin")
+    service = AuthService(storage=storage)
+    user = User(prenom="Jean", nom="Dupont", mdp="hash")
+
+    res = service.update_profile(user, "Alice", "Martin")
+
+    assert res.ok is False
+    assert "existe déjà" in res.message
+
+
+def test_auth_service_register_rejects_unknown_role():
+    storage = MagicMock()
+    service = AuthService(storage=storage)
+
+    res = service.register("Secret1!", "Secret1!", "Bob", "Test", role="SUPERADMIN")
+
+    assert res.ok is False
+    storage.create_user.assert_not_called()
+
+
+# =====================================================================
+# F10 - strip_sql_comments() : préserve la double négation -- sans espace
+# =====================================================================
+
+
+def test_strip_sql_comments_preserves_double_minus_arithmetic():
+    assert strip_sql_comments("SELECT 1--1") == "SELECT 1--1"
+    assert "comment" not in strip_sql_comments("SELECT 1 -- comment\nFROM details")
+
+
+# =====================================================================
+# F12 - Helpers UI Gradio (CSV injection, Markdown \n/"None", HTML escape)
+# =====================================================================
+
+
+def test_create_results_csv_neutralizes_formula_injection():
+    path = ui_gradio.create_results_csv([{"nom": "=CMD|' /C calc'!A0", "ok": "Dupont"}])
+    try:
+        with open(path, encoding="utf-8-sig") as handle:
+            content = handle.read()
+        assert "'=CMD" in content
+        assert "Dupont" in content
+    finally:
+        if path and os.path.exists(path):
+            os.remove(path)
+
+
+def test_format_bot_response_flattens_newlines_and_preserves_string_none():
+    md = ui_gradio._format_bot_response("SELECT 1", [{"a": "ligne1\nligne2", "b": "None"}])
+    assert "ligne1 ligne2" in md
+    assert "| None |" in md
+
+
+def test_tag_check_notes_escapes_html_payload():
+    out = ui_gradio._tag_check_notes("*✔ <script>alert(1)</script>*")
+    assert "<script>" not in out
+    assert "&lt;script&gt;" in out

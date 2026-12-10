@@ -231,7 +231,12 @@ def strip_sql_comments(sql: str) -> str:
                     break
                 i += 1
             tokens.append(" ")
-        elif (char == "-" and i + 1 < n and sql[i + 1] == "-") or char == "#":
+        elif (
+            char == "-"
+            and i + 1 < n
+            and sql[i + 1] == "-"
+            and (i + 2 == n or sql[i + 2].isspace())
+        ) or char == "#":
             while i < n and sql[i] not in ("\r", "\n"):
                 i += 1
             tokens.append(" ")
@@ -362,11 +367,14 @@ def enforce_sql_limit(sql: str, max_rows: int) -> str:
 
     effective_limit = max(1, int(max_rows))
     masked = mask_strings_and_subqueries(cleaned)
+    set_ops = list(re.finditer(r"\b(?:UNION|INTERSECT|EXCEPT)\b", masked, re.IGNORECASE))
+    tail_start = set_ops[-1].end() if set_ops else 0
+    tail_masked = masked[tail_start:]
 
     # Pattern 0: Standard SQL FETCH (FIRST|NEXT) [count] ROWS? ONLY (supported by MariaDB 11)
     m_fetch = re.search(
         r"\bFETCH\s+(?:FIRST|NEXT)(?:\s+(\d+))?\s+ROWS?\s+ONLY\b",
-        masked,
+        tail_masked,
         re.IGNORECASE,
     )
     if m_fetch:
@@ -376,35 +384,51 @@ def enforce_sql_limit(sql: str, max_rows: int) -> str:
             return cleaned
         count = int(raw_count)
         if count > effective_limit:
-            return cleaned[: m_fetch.start(1)] + str(effective_limit) + cleaned[m_fetch.end(1) :]
+            return (
+                cleaned[: tail_start + m_fetch.start(1)]
+                + str(effective_limit)
+                + cleaned[tail_start + m_fetch.end(1) :]
+            )
         return cleaned
 
     # Pattern 1: LIMIT \s* (\d+) \s* , \s* (\d+)  (MySQL LIMIT offset, count)
-    m1 = re.search(r"\bLIMIT\s+(\d+)\s*,\s*(\d+)\b", masked, re.IGNORECASE)
+    m1 = re.search(r"\bLIMIT\s+(\d+)\s*,\s*(\d+)\b", tail_masked, re.IGNORECASE)
     if m1:
         count = int(m1.group(2))
         if count > effective_limit:
-            return cleaned[: m1.start(2)] + str(effective_limit) + cleaned[m1.end(2) :]
+            return (
+                cleaned[: tail_start + m1.start(2)]
+                + str(effective_limit)
+                + cleaned[tail_start + m1.end(2) :]
+            )
         return cleaned
 
     # Pattern 2: LIMIT \s* (\d+) \s+ OFFSET \s+ (\d+)
-    m2 = re.search(r"\bLIMIT\s+(\d+)\s+OFFSET\s+(\d+)\b", masked, re.IGNORECASE)
+    m2 = re.search(r"\bLIMIT\s+(\d+)\s+OFFSET\s+(\d+)\b", tail_masked, re.IGNORECASE)
     if m2:
         count = int(m2.group(1))
         if count > effective_limit:
-            return cleaned[: m2.start(1)] + str(effective_limit) + cleaned[m2.end(1) :]
+            return (
+                cleaned[: tail_start + m2.start(1)]
+                + str(effective_limit)
+                + cleaned[tail_start + m2.end(1) :]
+            )
         return cleaned
 
     # Pattern 3: LIMIT \s* (\d+)
-    m3 = re.search(r"\bLIMIT\s+(\d+)\b", masked, re.IGNORECASE)
+    m3 = re.search(r"\bLIMIT\s+(\d+)\b", tail_masked, re.IGNORECASE)
     if m3:
         count = int(m3.group(1))
         if count > effective_limit:
-            return cleaned[: m3.start(1)] + str(effective_limit) + cleaned[m3.end(1) :]
+            return (
+                cleaned[: tail_start + m3.start(1)]
+                + str(effective_limit)
+                + cleaned[tail_start + m3.end(1) :]
+            )
         return cleaned
 
     # Pattern 4: Standard SQL OFFSET count ROWS? alone without FETCH or LIMIT
-    m_offset_rows = re.search(r"\bOFFSET\s+(\d+)\s+ROWS?\b", masked, re.IGNORECASE)
+    m_offset_rows = re.search(r"\bOFFSET\s+(\d+)\s+ROWS?\b", tail_masked, re.IGNORECASE)
     if m_offset_rows:
         return f"{cleaned} FETCH NEXT {effective_limit} ROWS ONLY"
 

@@ -174,14 +174,17 @@ class UserStorage:
         new_nom_util = f"{last_name}.{first_name}".lower()
 
         with db.transaction() as cursor:
-            cursor.execute(
-                """
-                UPDATE compte
-                SET nom = %s, prenom = %s
-                WHERE prenom = %s AND nom = %s
-                """,
-                (last_name, first_name, current_first_name, current_last_name),
-            )
+            try:
+                cursor.execute(
+                    """
+                    UPDATE compte
+                    SET nom = %s, prenom = %s
+                    WHERE prenom = %s AND nom = %s
+                    """,
+                    (last_name, first_name, current_first_name, current_last_name),
+                )
+            except pymysql.err.IntegrityError as exc:
+                raise UserAlreadyExistsError(f"{first_name} {last_name}") from exc
             if old_nom_util != new_nom_util:
                 cursor.execute(
                     """

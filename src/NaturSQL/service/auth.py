@@ -123,6 +123,8 @@ class AuthService:
             return AuthResult(False, password_error)
         if password != confirm_password:
             return AuthResult(False, "Les mots de passe ne correspondent pas.")
+        if role not in {r.value for r in UserRole}:
+            return AuthResult(False, "Rôle utilisateur invalide.")
 
         try:
             try:
@@ -159,7 +161,10 @@ class AuthService:
         if not all([first_name, last_name]):
             return AuthResult(False, "Tous les champs sont obligatoires.")
 
-        self._storage.update_profile(current_user.prenom, current_user.nom, first_name, last_name)
+        try:
+            self._storage.update_profile(current_user.prenom, current_user.nom, first_name, last_name)
+        except UserAlreadyExistsError:
+            return AuthResult(False, "Un compte existe déjà avec ces informations.")
 
         updated = self._storage.find_by_name(first_name, last_name)
         return AuthResult(True, "Profil mis à jour avec succès.", updated)
