@@ -1379,7 +1379,11 @@ def create_results_csv(results: list[dict]) -> str | None:
     writer = csv.DictWriter(tmp, fieldnames=headers, delimiter=";")
     writer.writeheader()
     for row in results:
-        writer.writerow(row)
+        safe_row = {
+            k: ("'" + v if isinstance(v, str) and v and v[0] in ("=", "+", "-", "@", "\t", "\r") else v)
+            for k, v in row.items()
+        }
+        writer.writerow(safe_row)
     tmp.close()
     return tmp.name
 
@@ -1454,7 +1458,7 @@ _LEGACY_CHECK_NOTE_RE = re.compile(r"(?m)^\*(✔ [^\n]*)\*[ \t]*$")
 
 def _tag_check_notes(content: str) -> str:
     """Marque les lignes « ✔ … » des anciens messages enregistrés sans la classe de masquage."""
-    return _LEGACY_CHECK_NOTE_RE.sub(lambda m: _quiet_note(m.group(1)), content)
+    return _LEGACY_CHECK_NOTE_RE.sub(lambda m: _quiet_note(html.escape(m.group(1))), content)
 
 
 def _verification_note(verification) -> str | None:
@@ -1637,10 +1641,10 @@ def _format_bot_response(
             r_str = []
             for h in active_headers:
                 val = row.get(h)
-                if val is None or str(val).strip() == "" or str(val) == "None":
+                if val is None or str(val).strip() == "":
                     r_str.append("-")
                 else:
-                    r_str.append(str(val).replace("|", "\\|"))
+                    r_str.append(" ".join(str(val).splitlines()).replace("|", "\\|"))
             table_lines.append("| " + " | ".join(r_str) + " |")
         md_parts.append("\n".join(table_lines))
     else:

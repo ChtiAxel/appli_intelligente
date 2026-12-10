@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Any
@@ -178,15 +179,31 @@ class Arbitration:
     usage: SQLGenerationResult | None = field(default=None, compare=False)
 
 
+def _extract_json_object(text: str) -> dict[str, Any] | None:
+    """Extrait le premier objet JSON valide présent dans `text`."""
+    raw = _strip_markdown_fence(text or "")
+    decoder = json.JSONDecoder()
+    idx = 0
+    while True:
+        pos = raw.find("{", idx)
+        if pos == -1:
+            return None
+        try:
+            obj, _ = decoder.raw_decode(raw, pos)
+            if isinstance(obj, dict):
+                return obj
+        except json.JSONDecodeError:
+            pass
+        idx = pos + 1
+
+
 def _parse_arbitration(text: str) -> Arbitration:
     """Lit la décision JSON de l'arbitre ; lève une erreur si elle est illisible."""
-    raw = _strip_markdown_fence(text or "")
-    start, end = raw.find("{"), raw.rfind("}")
-    try:
-        data = json.loads(raw[start : end + 1]) if start != -1 and end > start else None
-    except json.JSONDecodeError:
-        data = None
-    choice = data.get("choix") if isinstance(data, dict) else None
+    data = _extract_json_object(text)
+    raw_choice = data.get("choix") if isinstance(data, dict) else None
+    choice = raw_choice.strip() if isinstance(raw_choice, str) else None
+    if choice is not None:
+        choice = "ambigu" if choice.lower() == "ambigu" else choice.upper()
     if choice not in ("A", "B", "C", "ambigu"):
         raise OllamaResponseError("L'arbitre a renvoyé une décision illisible.")
 
@@ -230,12 +247,7 @@ def _results_payload(question: str, results: list[dict[str, Any]]) -> dict[str, 
 
 def _parse_verification(text: str) -> Verification:
     """Lit le verdict JSON du vérificateur ; lève une erreur s'il est illisible."""
-    raw = _strip_markdown_fence(text or "")
-    start, end = raw.find("{"), raw.rfind("}")
-    try:
-        data = json.loads(raw[start : end + 1]) if start != -1 and end > start else None
-    except json.JSONDecodeError:
-        data = None
+    data = _extract_json_object(text)
     if not isinstance(data, dict) or not isinstance(data.get("coherent"), bool):
         raise OllamaResponseError("Le vérificateur a renvoyé un verdict illisible.")
     probleme = data.get("probleme")
@@ -245,6 +257,9 @@ def _parse_verification(text: str) -> Verification:
 def _strip_markdown_fence(text: str) -> str:
     """Retire un éventuel bloc ```sql ... ``` renvoyé malgré la consigne."""
     text = text.strip()
+    match = re.search(r"```(?:[a-zA-Z0-9_-]+)?[ \t]*\r?\n(.*?)```", text, re.DOTALL)
+    if match:
+        return match.group(1).strip()
     if text.startswith("```"):
         lines = text.splitlines()[1:]
         if lines and lines[-1].strip().startswith("```"):
@@ -487,11 +502,16 @@ class LLMClient:
                 "Une synthèse précédente était incohérente avec les données : "
                 f"{correction}. Corrige ce point en t'appuyant uniquement sur les résultats."
             )
+        kwargs: dict[str, Any] = {
+            "system": SUMMARY_SYSTEM_PROMPT,
+            "options": {"temperature": 0, "num_predict": 512},
+            "think": False,
+        }
+        if isinstance(self.client, AsyncOllamaClient):
+            kwargs["fail_on_length"] = False
         response = await self.client.generate(
             json.dumps(payload, ensure_ascii=False, default=str),
-            system=SUMMARY_SYSTEM_PROMPT,
-            options={"temperature": 0, "num_predict": 512},
-            think=False,
+            **kwargs,
         )
         if not response.strip():
             raise OllamaResponseError("L'IA n'a renvoyé aucune synthèse des résultats.")

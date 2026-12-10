@@ -55,6 +55,7 @@ class AsyncOllamaClient:
         options: Optional[Mapping[str, Any]] = None,
         think: Optional[bool] = None,
         format: Optional[str] = None,
+        fail_on_length: bool = True,
     ) -> str:
         """Envoie un prompt (stream=false) et retourne le texte généré.
 
@@ -62,7 +63,12 @@ class AsyncOllamaClient:
         """
         return (
             await self.generate_with_metrics(
-                prompt, system=system, options=options, think=think, format=format
+                prompt,
+                system=system,
+                options=options,
+                think=think,
+                format=format,
+                fail_on_length=fail_on_length,
             )
         ).response
 
@@ -74,6 +80,7 @@ class AsyncOllamaClient:
         options: Optional[Mapping[str, Any]] = None,
         think: Optional[bool] = None,
         format: Optional[str] = None,
+        fail_on_length: bool = True,
     ) -> AsyncOllamaResult:
         """Envoie un prompt et retourne le texte ainsi que les compteurs Ollama."""
         body: dict[str, Any] = {"model": self.model, "prompt": prompt, "stream": False}
@@ -116,9 +123,9 @@ class AsyncOllamaClient:
         text = payload.get("response") if isinstance(payload, dict) else None
         if not isinstance(text, str):
             raise OllamaResponseError(f"Réponse /api/generate inattendue : {payload!r}")
-        if payload.get("done_reason") == "length":
+        if fail_on_length and payload.get("done_reason") == "length":
             raise OllamaResponseError(
-                "La réponse de l'IA a été interrompue avant la fin du SQL. Veuillez réessayer."
+                "La réponse de l'IA a été interrompue avant la fin (limite de longueur atteinte). Veuillez réessayer."
             )
 
         def optional_int(key: str) -> int | None:
