@@ -18,7 +18,12 @@ from decimal import Decimal
 from typing import Any, Callable
 
 from NaturSQL import config
-from NaturSQL.ollama_client.llm import ConversationTurn, LLMClient, SQLGenerationResult
+from NaturSQL.ollama_client.llm import (
+    OFF_TOPIC_MARKER,
+    ConversationTurn,
+    LLMClient,
+    SQLGenerationResult,
+)
 from NaturSQL.ollama_client.ollama_wrapper_iut import OllamaConnectionError
 from NaturSQL.service.subjects import subjects_block, subjects_in_question
 from NaturSQL.storage.db import (
@@ -459,6 +464,39 @@ def validate_read_only_sql(sql: str) -> str:
     return cleaned
 
 
+class OffTopicError(ValueError):
+    """La demande ne concerne pas la base : il n'y a aucune requête à exécuter."""
+
+    def __init__(self, generations: list[SQLGenerationResult] | None = None) -> None:
+        super().__init__("La question ne concerne pas les données de la base.")
+        self.generations = generations or []
+
+
+_OFF_TOPIC_RE = re.compile(rf"\W*(?:SELECT\W+)?{OFF_TOPIC_MARKER}\b", re.IGNORECASE)
+_ALWAYS_EMPTY_RE = re.compile(r"\bWHERE\s+(?:1\s*=\s*0|0\s*=\s*1|FALSE)\s*(?:LIMIT\s+\d+\s*)?$", re.IGNORECASE)
+
+
+def validated_sql(text: str) -> str:
+    """Requête validée en lecture seule ; lève OffTopicError si l'IA n'a rien à chercher.
+
+    Outre la réponse prévue, l'IA signale parfois une demande hors sujet par une requête
+    qui ne lit rien : ``WHERE 1=0`` ou une phrase (``SELECT 'Je ne peux pas...'``).
+    """
+    if isinstance(text, str) and _OFF_TOPIC_RE.match(text):
+        raise OffTopicError()
+    sql = validate_read_only_sql(text)
+    masked = mask_string_literals(sql)
+    only_text = masked != sql and not re.search(r"\bFROM\b", masked, re.IGNORECASE)
+    if only_text or _ALWAYS_EMPTY_RE.search(masked):
+        raise OffTopicError()
+    return sql
+
+
+def has_no_data(rows: list[dict[str, Any]] | None) -> bool:
+    """Vrai sans aucune ligne, ou si tout est NULL (une somme sans séance renvoie NULL)."""
+    return all(value is None for row in rows or [] for value in row.values())
+
+
 def execute_query(sql: str) -> list[dict[str, Any]]:
     """Execute a validated query with the application account in a read-only session (synchronous, pymysql)."""
     try:
@@ -476,7 +514,7 @@ def execute_query(sql: str) -> list[dict[str, Any]]:
 async def text_to_sql(question: str, llm: LLMClient) -> str:
     """Inject the database schema and get a validated read-only query."""
     schema = await _schema_with_rules(question)
-    return validate_read_only_sql(await llm.generate_sql(question, schema))
+    return validated_sql(await llm.generate_sql(question, schema))
 
 
 async def ask_database(question: str, llm: LLMClient | None = None) -> tuple[str, list[dict[str, Any]]]:
@@ -497,7 +535,7 @@ async def ask_database_with_metrics(
     generated = await _call_sql_generator(
         client, "generate_sql_with_metrics", "generate_sql", question, schema
     )
-    sql = validate_read_only_sql(generated.sql)
+    sql = validated_sql(generated.sql)
     sql_started = time.perf_counter()
     try:
         rows = await asyncio.to_thread(execute_query, sql)
@@ -541,7 +579,10 @@ async def ask_database_correction_with_metrics(
         feedback=feedback.strip(),
         schema=schema,
     )
-    sql = validate_read_only_sql(generated.sql)
+    try:
+        sql = validated_sql(generated.sql)
+    except OffTopicError as exc:
+        raise OffTopicError([generated]) from exc
     sql_started = time.perf_counter()
     try:
         rows = await asyncio.to_thread(execute_query, sql)
@@ -566,6 +607,7 @@ SQL_CHECK_CORRECTED = "corrigee"         # l'arbitre a fourni une requête corri
 SQL_CHECK_AMBIGUOUS = "ambigue"          # question ambiguë : précision à demander
 SQL_CHECK_SINGLE = "unique"              # une seule des deux requêtes a abouti
 SQL_CHECK_UNRESOLVED = "non_resolue"     # désaccord et arbitrage impossible
+SQL_CHECK_OFF_TOPIC = "hors_sujet"       # question sans rapport avec la base : aucune requête
 
 
 @dataclass(frozen=True)
@@ -788,13 +830,15 @@ async def _run_candidate(question, schema, llm, generate) -> _CandidateResult:
     generations = [generated]
     sql_duration_ms = 0.0
     try:
-        sql = validate_read_only_sql(generated.sql)
+        sql = validated_sql(generated.sql)
         started = time.perf_counter()
         try:
             rows = await asyncio.to_thread(execute_query, sql)
         finally:
             sql_duration_ms += (time.perf_counter() - started) * 1000
         return _CandidateResult(sql, rows, generations, sql_duration_ms)
+    except OffTopicError as exc:
+        raise OffTopicError(generations) from exc
     except (ValueError, DatabaseError) as exc:
         repaired_result = await _call_sql_generator(
             llm,
@@ -806,7 +850,10 @@ async def _run_candidate(question, schema, llm, generate) -> _CandidateResult:
             str(exc),
         )
         generations.append(repaired_result)
-        repaired = validate_read_only_sql(repaired_result.sql)
+        try:
+            repaired = validated_sql(repaired_result.sql)
+        except OffTopicError as off_topic:
+            raise OffTopicError(generations) from off_topic
         started = time.perf_counter()
         try:
             rows = await asyncio.to_thread(execute_query, repaired)
@@ -859,10 +906,16 @@ async def ask_database_checked(question: str, llm: LLMClient | None = None) -> C
         return_exceptions=True,
     )
     ok_a, ok_b = not isinstance(result_a, BaseException), not isinstance(result_b, BaseException)
-    if not ok_a and not ok_b:
+    off_topic = any(isinstance(item, OffTopicError) for item in (result_a, result_b))
+    if not ok_a and not ok_b and not off_topic:
         raise result_a
     successful = [item for item in (result_a, result_b) if isinstance(item, _CandidateResult)]
-    generations = [generation for item in successful for generation in item.generations]
+    generations = [
+        generation
+        for item in (result_a, result_b)
+        if isinstance(item, (_CandidateResult, OffTopicError))
+        for generation in item.generations
+    ]
     sql_duration_ms = sum(item.sql_duration_ms for item in successful)
 
     def checked(
@@ -880,6 +933,11 @@ async def ask_database_checked(question: str, llm: LLMClient | None = None) -> C
             clarification,
             _query_metrics(started, generations, sql_duration_ms),
         )
+
+    # Une seule des deux IA juge la question hors sujet : on la croit, sauf si l'autre a
+    # réellement trouvé des données.
+    if off_topic and all(has_no_data(item.rows) for item in successful):
+        return checked("", [], SQL_CHECK_OFF_TOPIC)
 
     if not (ok_a and ok_b):
         candidate = result_a if ok_a else result_b
@@ -912,18 +970,32 @@ async def ask_database_checked(question: str, llm: LLMClient | None = None) -> C
         return checked(sql_b, rows_b, SQL_CHECK_ARBITRATED, verdict.reason)
     if verdict.choice == "C" and verdict.sql:
         try:
-            sql_c = validate_read_only_sql(verdict.sql)
+            sql_c = validated_sql(verdict.sql)
             sql_started = time.perf_counter()
             try:
                 rows_c = await asyncio.to_thread(execute_query, sql_c)
             finally:
                 sql_duration_ms += (time.perf_counter() - sql_started) * 1000
             return checked(sql_c, rows_c, SQL_CHECK_CORRECTED, verdict.reason)
+        except OffTopicError:
+            return checked("", [], SQL_CHECK_OFF_TOPIC)
         except (ValueError, DatabaseError):
             logger.warning("Requête corrigée par l'arbitre refusée ou en erreur", exc_info=True)
     clarification = verdict.clarification or "Pouvez-vous préciser votre question ?"
     return checked(sql_a, rows_a, SQL_CHECK_AMBIGUOUS, verdict.reason, clarification)
 
+
+NO_DATA_MESSAGE = (
+    "**Aucune donnée trouvée.** La recherche a bien été effectuée, mais la base ne contient "
+    "rien qui corresponde à votre question. Vérifiez l'orthographe des noms, le code du "
+    "cours ou l'année scolaire."
+)
+OFF_TOPIC_MESSAGE = (
+    "**Je ne peux pas répondre à cette question.** Elle ne concerne pas les données de "
+    "NaturSQL, ou je ne l'ai pas comprise. Vous pouvez m'interroger sur les enseignants, "
+    "les cours, les séances, les heures, les compétences ou les formations.\n\n"
+    "*Exemple : « Quels enseignants donnent des TP en R1.01 ? »*"
+)
 
 VERIFICATION_OK = "verifiee"
 VERIFICATION_CORRECTED = "corrigee"
@@ -951,9 +1023,9 @@ async def summarize_and_verify(
     verifier failure only marks the answer as not verified.
     """
     _report_stage(STAGE_ANSWER)
+    if has_no_data(rows):
+        return VerifiedAnswer(NO_DATA_MESSAGE, None)
     summary = await llm.summarize_results(question, rows)
-    if not rows:
-        return VerifiedAnswer(summary, None)
 
     _report_stage(STAGE_VERIFY)
     try:
