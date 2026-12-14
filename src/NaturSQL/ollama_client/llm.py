@@ -13,6 +13,9 @@ from NaturSQL import config
 from .async_client import AsyncOllamaClient, AsyncOllamaResult
 from .ollama_wrapper_iut import OllamaResponseError
 
+# Réponse attendue à la place du SQL quand la question ne concerne pas la base.
+OFF_TOPIC_MARKER = "HORS_SUJET"
+
 SQL_SYSTEM_PROMPT = (
     "Tu es un assistant SQL MariaDB. Genere uniquement une requete "
     "SELECT ou WITH validee a partir du schema fourni. "
@@ -31,7 +34,15 @@ SQL_SYSTEM_PROMPT = (
     "une requête simple sur 'details' sans faire de JOIN inutiles. "
     "IMPORTANT 3 : Les colonnes 'nom_ens' et 'prenom_ens' contiennent "
     "respectivement le nom de famille seul et le prénom seul. "
-    "Ne cherche jamais un prénom et un nom complets dans la même colonne."
+    "Ne cherche jamais un prénom et un nom complets dans la même colonne. "
+    "IMPORTANT 4 : Un code comme R1.01 ou R4.A.10 est un id_cours, jamais une "
+    "annee_scolaire (qui s'écrit 2026-2027). "
+    "EXCEPTION : La base décrit les enseignants, cours, séances, heures, compétences, "
+    "formations, groupes, semaines, statuts et maquettes d'un département. Si la demande "
+    "n'a aucun rapport avec ces sujets (salutation, météo, poème, salaire, notes "
+    "d'étudiants) ou n'a pas de sens, n'écris pas de SQL et réponds seulement "
+    f"{OFF_TOPIC_MARKER}. Un nom ou un code inconnu n'est pas hors sujet : écris alors la "
+    "requête normalement. Dans le doute, écris la requête."
 )
 
 SUMMARY_SYSTEM_PROMPT = (

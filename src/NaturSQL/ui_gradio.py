@@ -18,20 +18,25 @@ from .service.auth import AuthService, get_role_label, UserRole, ROLE_LABELS
 from .storage.conversations import ConversationStorage
 from .storage.users import User
 from .service.core import (
+    NO_DATA_MESSAGE,
+    OFF_TOPIC_MESSAGE,
     SQL_CHECK_AMBIGUOUS,
     SQL_CHECK_ARBITRATED,
     SQL_CHECK_CONCORDANT,
     SQL_CHECK_CORRECTED,
+    SQL_CHECK_OFF_TOPIC,
     SQL_CHECK_SINGLE,
     SQL_CHECK_UNRESOLVED,
     VERIFICATION_CORRECTED,
     VERIFICATION_FAILED,
     VERIFICATION_OK,
     VERIFICATION_UNAVAILABLE,
+    OffTopicError,
     add_generation_metrics,
     ask_database_checked,
     ask_database_correction_with_metrics,
     contextualize_question,
+    has_no_data,
     stage_reporter,
     summarize_and_verify,
 )
@@ -1598,9 +1603,20 @@ def _format_bot_response(
     sql_check=None,
     metrics=None,
 ) -> str:
-    """Format query, French synthesis, check notes and SQL results table into Markdown."""
+    """Format query, French synthesis, check notes and SQL results table into Markdown.
+
+    Une question hors sujet (aucune requête possible) et une recherche sans résultat ont
+    chacune leur message : l'utilisateur sait s'il doit changer de question ou la préciser.
+    """
     if not sql and not results:
-        return "Desole, je n'ai pas pu comprendre la demande ou aucune donnee n'a ete trouvee."
+        parts = [OFF_TOPIC_MESSAGE]
+        if metrics is not None:
+            parts.append(_format_query_metrics_md(metrics))
+        return "\n\n".join(parts)
+
+    no_data = has_no_data(results)
+    if no_data and not summary:
+        summary = NO_DATA_MESSAGE
 
     md_parts = []
     if sql and not simplified:
@@ -1621,7 +1637,7 @@ def _format_bot_response(
     if note:
         md_parts.append(note)
 
-    if results:
+    if results and not no_data:
         headers = list(results[0].keys())
         active_headers = []
         for h in headers:
@@ -1650,8 +1666,6 @@ def _format_bot_response(
                     r_str.append(" ".join(str(val).splitlines()).replace("|", "\\|"))
             table_lines.append("| " + " | ".join(r_str) + " |")
         md_parts.append("\n".join(table_lines))
-    else:
-        md_parts.append("\n*Aucun resultat trouve.*")
 
     if metrics is not None:
         md_parts.append(_format_query_metrics_md(metrics))
@@ -2569,6 +2583,8 @@ def build_app():
                 metrics = add_generation_metrics(metrics, context_box[0].usage)
 
                 verification = None
+                summary = None
+                off_topic = sql_check is not None and sql_check.status == SQL_CHECK_OFF_TOPIC
                 try:
                     # Synthèse puis vérification de sa cohérence avec les données brutes.
                     eval_question = (
@@ -2577,12 +2593,13 @@ def build_app():
                         else question
                     )
                     answer_box: list = []
-                    async for update in _run_with_stages(
-                        summarize_and_verify(eval_question, results, LLMClient()), answer_box, show_stage
-                    ):
-                        yield update
-                    answer = answer_box[0]
-                    summary, verification = answer.summary, answer
+                    if not off_topic:  # rien à résumer ni à vérifier
+                        async for update in _run_with_stages(
+                            summarize_and_verify(eval_question, results, LLMClient()), answer_box, show_stage
+                        ):
+                            yield update
+                        answer = answer_box[0]
+                        summary, verification = answer.summary, answer
                 except Exception:
                     # Preserve useful data even if the second Ollama call fails.
                     summary = "Les résultats sont disponibles ci-dessous, mais la synthèse est temporairement indisponible."
@@ -2600,7 +2617,7 @@ def build_app():
                     cid,
                     "assistant",
                     bot_md,
-                    sql_str,
+                    sql_str or None,
                     duration_ms=metrics.total_duration_ms if metrics else None,
                     llm_duration_ms=metrics.llm_duration_ms if metrics else None,
                     sql_duration_ms=metrics.sql_duration_ms if metrics else None,
@@ -2608,8 +2625,11 @@ def build_app():
                     completion_tokens=metrics.completion_tokens if metrics and metrics.tokens_available else None,
                     total_tokens=metrics.total_tokens if metrics and metrics.tokens_available else None,
                 )
-                if results:
+                if not has_no_data(results):
                     csv_file = create_results_csv(results)
+            except OffTopicError:  # demande de correction sans rapport avec la base
+                bot_md = OFF_TOPIC_MESSAGE
+                await asyncio.to_thread(conv_storage.add_message, cid, "assistant", bot_md)
             except OllamaConnectionError as e:
                 logger.warning("Serveur IA indisponible (conv=%s) : %s", cid, e)
                 bot_md = _format_error_msg("Le serveur IA est actuellement indisponible.")
