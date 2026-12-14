@@ -1,0 +1,195 @@
+# Référentiel des matières : regroupe les cours de la base par matière.
+#
+# La base ne contient que des intitulés (« Graphes », « Probabilités »...). Sans ce
+# fichier, « cours de maths » ne trouve que les intitulés contenant « maths ».
+#
+# Source : programme national du BUT Informatique (annexe 15, arrêté du 15 avril 2022,
+# mis à jour en 2023) :
+# https://www.enseignementsup-recherche.gouv.fr/sites/default/files/2023-12/informatique-30855.pdf
+# Le programme ne classe pas les ressources par matière : ces regroupements sont déduits
+# des descriptifs et des mots clés officiels, et restent à valider par le département.
+#
+# Codes : parcours A de la base = « Real » dans le programme, parcours B = « Deploi ».
+# Une ressource peut appartenir à plusieurs matières. Les SAÉ, portfolios, charges et
+# stages ne sont pas classés.
+#
+# Pour modifier : ajouter un code (tel qu'écrit dans cours.id_cours) ou un synonyme.
+# Accents, majuscules et pluriels simples sont ignorés. Éviter comme synonyme un mot qui
+# désigne un seul cours précis (ex. « cybersécurité » = R5.B.09).
+# Puis relancer les tests et reconstruire Docker.
+#
+# Une entrée avec « definition » au lieu de « cours » explique un mot qui n'existe pas dans
+# la base : l'IA en tient compte pour comprendre la question, sans le chercher en SQL.
+
+# --- Vocabulaire de l'établissement (absent de la base) ---
+
+IUT:
+  synonymes: [institut universitaire de technologie]
+  definition: >-
+    bâtiment dans lequel travaille le département ; toutes les données de la base
+    concernent déjà l'IUT
+
+# --- Matières ---
+
+mathématiques:
+  synonymes: [math, maths, mathématique]
+  cours:
+    - R1.06     # Mathématiques discrètes
+    - R1.07     # Outils mathématiques fondamentaux
+    - R2.07     # Graphes (« d'un point de vue mathématique et algorithmique »)
+    - R2.08     # Statistiques descriptives
+    - R2.09     # Méthodes numériques (suites, résolution d'équations)
+    - R3.08     # Probabilités
+    - R3.09     # Cryptographie et sécurité (arithmétique Z/nZ, groupes cycliques)
+    - R4.04     # Méthodes d'optimisation (recherche opérationnelle)
+    - R5.A.11   # Méthodes d'optimisation pour l'aide à la décision
+    - R5.A.12   # Modélisations mathématiques
+    - R5.B.10   # Modélisations mathématiques pour les applications communicantes
+    - R4.MATHS  # Maths avancées Algèbre (EILCO) : cours local, hors programme national
+    - R5.MATHS  # Maths avancées Analyse (EILCO) : cours local, hors programme national
+  # Exclus : R3.03 « Analyse » (analyse des exigences d'un client, pas des maths) et
+  # R6.B.05 « Optimisation des services complexes » (répartition de charge).
+
+statistiques:
+  synonymes: [stats, statistique]
+  cours: [R2.08]
+
+probabilités:
+  synonymes: [proba, probabilité]
+  cours: [R3.08]
+
+optimisation:
+  synonymes: [recherche opérationnelle]
+  cours: [R4.04, R5.A.11]
+
+algorithmique:
+  synonymes: [algo, algorithmie, algorithme]
+  cours:
+    - R1.01     # Initiation au développement (mot clé officiel : algorithmique)
+    - R2.07     # Graphes
+    - R3.02     # Développement efficace (structures de données)
+    - R4.A.12   # Automates et langages
+    - R5.A.04   # Qualité algorithmique
+
+développement:
+  synonymes: [programmation, dev, développement logiciel]
+  cours:
+    - R1.01     # Initiation au développement
+    - R1.02     # Développement d'interfaces web
+    - R2.01     # Développement orienté objets
+    - R2.02     # Développement d'application avec IHM
+    - R2.03     # Qualité de développement
+    - R3.01     # Développement web
+    - R3.02     # Développement efficace
+    - R3.04     # Qualité de développement
+    - R4.01     # Architecture logicielle
+    - R4.02     # Qualité de développement
+    - R4.A.10   # Complément web
+    - R4.A.11   # Développement mobile
+    - R5.A.05   # Programmation avancée
+    - R5.A.06   # Programmation multimédia
+    - R5.A.08   # Qualité de développement
+    - R6.A.05   # Développement avancé
+    - R6.A.06   # Maintenance applicative
+
+qualité de développement:
+  synonymes: [qualité logicielle, qualité du code]
+  cours: [R2.03, R3.04, R4.02, R5.A.08]
+
+génie logiciel:
+  synonymes: [conception logicielle]
+  cours:
+    - R2.03     # Qualité de développement
+    - R3.03     # Analyse (exigences, cas d'utilisation, spécification)
+    - R3.04     # Qualité de développement (patrons de conception)
+    - R4.01     # Architecture logicielle
+    - R4.02     # Qualité de développement
+    - R5.A.08   # Qualité de développement
+    - R6.A.06   # Maintenance applicative
+
+web:
+  synonymes: [développement web, programmation web]
+  cours: [R1.02, R3.01, R4.A.10]
+
+bases de données:
+  synonymes: [base de données, bdd, bd, sql, sgbd]
+  cours:
+    - R1.05     # Introduction aux bases de données et SQL
+    - R2.06     # Exploitation d'une base de données
+    - R3.07     # SQL dans un langage de programmation
+    - R4.03     # Qualité et au-delà du relationnel
+    - R5.A.10   # Nouveaux paradigmes de bases de données
+
+système:
+  synonymes: [système d'exploitation, systèmes d'exploitation, programmation système]
+  cours:
+    - R1.03     # Introduction à l'architecture des ordinateurs
+    - R1.04     # Introduction aux SE et à leur fonctionnement
+    - R2.04     # Communication et fonctionnement bas niveau
+    - R3.05     # Programmation système
+    - R4.08     # Virtualisation
+    - R5.A.09   # Virtualisation avancée
+    - R5.B.04   # Programmation avancée en système
+    - R5.B.07   # Virtualisation avancée
+
+réseaux:
+  synonymes: [réseau, réseaux informatiques]
+  cours:
+    - R2.04     # Communication et fonctionnement bas niveau (protocoles)
+    - R2.05     # Introduction aux services réseaux
+    - R3.06     # Architecture des réseaux
+    - R4.B.11   # Réseau avancé
+    - R4.B.12   # Sécurité systèmes et réseaux
+    - R5.B.06   # Installation et configuration de services complexes
+
+déploiement et infrastructure:
+  synonymes: [infrastructure, déploiement, administration système]
+  cours:
+    - R4.08     # Virtualisation
+    - R5.A.07   # Automatisation (CI/CD)
+    - R5.A.09   # Virtualisation avancée
+    - R5.B.05   # Automatisation de la chaîne de production
+    - R5.B.06   # Installation et configuration de services complexes
+    - R5.B.07   # Virtualisation avancée
+    - R5.B.08   # Continuité de service
+    - R6.B.05   # Optimisation des services complexes
+    - R6.B.06   # Cloud Computing
+
+sécurité:
+  synonymes: [cyber, sécurité informatique]
+  cours: [R3.09, R4.B.10, R4.B.12, R5.B.09]
+
+cryptographie:
+  synonymes: [crypto]
+  cours: [R3.09, R4.B.10]
+
+gestion:
+  synonymes: [management, système d'information, systèmes d'information, gestion de projet]
+  cours:
+    - R1.08     # Introduction à la gestion des organisations
+    - R2.10     # Introduction à la gestion des SI
+    - R3.10     # Management des SI
+    - R4.09     # Management avancé des SI
+    - R5.01     # Initiation au management
+    - R6.01     # Entrepreneuriat
+
+économie:
+  synonymes: [éco]
+  cours: [R1.09, R5.A.13, R5.B.11]
+
+droit:
+  synonymes: [juridique]
+  cours: [R2.11, R3.11, R6.02]
+
+communication:
+  synonymes: [expression communication]
+  cours: [R1.11, R2.13, R3.13, R4.06, R5.03, R6.03]
+  # Exclu : R2.04 « Communication et fonctionnement bas niveau » (protocoles, pointeurs).
+
+anglais:
+  synonymes: [langue vivante, langue étrangère, langues]
+  cours: [R1.10, R2.12, R3.12, R4.05, R5.A.14, R5.B.12]
+
+projet personnel et professionnel:
+  synonymes: [ppp, projet professionnel et personnel]
+  cours: [R1.12, R2.14, R3.14, R4.07, R5.02, R6.04]

@@ -20,6 +20,7 @@ from typing import Any, Callable
 from NaturSQL import config
 from NaturSQL.ollama_client.llm import ConversationTurn, LLMClient, SQLGenerationResult
 from NaturSQL.ollama_client.ollama_wrapper_iut import OllamaConnectionError
+from NaturSQL.service.subjects import subjects_block, subjects_in_question
 from NaturSQL.storage.db import (
     DatabaseError,
     QueryPermissionError,
@@ -113,9 +114,9 @@ def learned_rules_block() -> str:
 
 
 async def _schema_with_rules(question: str) -> str:
-    """Schéma utile à la question, suivi des règles apprises (lecture en base hors boucle)."""
+    """Schéma utile à la question, suivi des matières citées et des règles apprises."""
     schema = await asyncio.to_thread(database_schema, question)
-    return schema + await asyncio.to_thread(learned_rules_block)
+    return schema + subjects_block(question) + await asyncio.to_thread(learned_rules_block)
 
 
 def _report_stage(label: str) -> None:
@@ -199,6 +200,9 @@ def _relevant_schema_tables(question: str, available_tables: set[str]) -> set[st
         selected = {"volume_pn", "cours", "maquette"}
     else:
         selected = {"details"}
+    # Une matière se filtre par code de cours : il faut une table qui en contient.
+    if not selected.intersection({"details", "cours"}) and subjects_in_question(question):
+        selected.add("details")
     return selected.intersection(available_tables)
 
 
