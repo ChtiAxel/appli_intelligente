@@ -335,7 +335,7 @@ class ConversationStorage:
                        prompt_tokens, completion_tokens, total_tokens
                 FROM messages
                 WHERE conversation_id = %s
-                ORDER BY created_at ASC
+                ORDER BY created_at ASC, id ASC
                 """,
                 (conversation_id,),
             )

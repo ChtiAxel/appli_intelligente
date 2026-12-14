@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import asyncio
+import itertools
 import os
 import base64
 import html
@@ -27,13 +28,15 @@ from .service.core import (
     VERIFICATION_FAILED,
     VERIFICATION_OK,
     VERIFICATION_UNAVAILABLE,
+    add_generation_metrics,
     ask_database_checked,
     ask_database_correction_with_metrics,
+    contextualize_question,
     stage_reporter,
     summarize_and_verify,
 )
 from .service.monitoring import get_system_status
-from .ollama_client.llm import LLMClient
+from .ollama_client.llm import ConversationTurn, LLMClient
 from .ollama_client.ollama_wrapper_iut import OllamaConnectionError
 from shared.logging import configure_logging, get_logger
 
@@ -1784,6 +1787,37 @@ def _history_from_messages(messages) -> list[dict]:
     return history
 
 
+_CONTEXT_QUESTION_CHARS = 300
+_CONTEXT_SQL_CHARS = 500
+_CONTEXT_ANSWER_CHARS = 400
+# Éléments d'affichage d'une réponse enregistrée, inutiles pour comprendre la suite.
+_ANSWER_DECORATION_RE = re.compile(
+    r'```sql.*?```|<p class="nsql-check-note">.*?</p>|^\*[✔⚠][^\n]*$|\n---\n.*\Z',
+    re.DOTALL | re.MULTILINE,
+)
+
+
+def _conversation_turns(messages) -> list[ConversationTurn]:
+    """Échanges passés d'une discussion, raccourcis pour être transmis à l'IA.
+
+    La réponse commence par la synthèse (ou la demande de précision) : c'est elle qui
+    est gardée en priorité. Les messages d'erreur sont écartés, pas la question posée.
+    """
+    turns: list[ConversationTurn] = []
+    for message in messages:
+        content = message.content or ""
+        if message.role == "user":
+            turns.append(ConversationTurn(content[:_CONTEXT_QUESTION_CHARS]))
+        elif turns and "nsql-error-msg" not in content:
+            answer = _ANSWER_DECORATION_RE.sub("", content).strip()
+            turns[-1] = ConversationTurn(
+                turns[-1].question,
+                (message.sql_generated or "")[:_CONTEXT_SQL_CHARS],
+                answer[:_CONTEXT_ANSWER_CHARS],
+            )
+    return turns
+
+
 def _conv_list_html(
     conversations, active_cid: Optional[int] = None, usage=None
 ) -> str:
@@ -2426,6 +2460,7 @@ def build_app():
             view = _view(request)
             token = view["token"]
             ollama_offline_exc: Optional[OllamaConnectionError] = None
+            previous_messages: list = []  # messages de la discussion avant cette question
 
             if current_cid is None:
                 # La discussion apparaît dans l'historique dès le premier message,
@@ -2459,6 +2494,7 @@ def build_app():
             else:
                 cid = current_cid
                 view["pending"].add(cid)
+                previous_messages = list(await asyncio.to_thread(conv_storage.get_messages, cid))
                 await asyncio.to_thread(conv_storage.add_message, cid, "user", user_msg)
 
             csv_file = None
@@ -2478,13 +2514,34 @@ def build_app():
                 sql_check = None  # contrôle A/B : seulement pour une question normale
                 metrics = None
                 box: list = []
-                if is_correction and cid:
+                fixes_previous_sql = False
+                if is_correction:
                     feedback_text = user_msg.replace("[Correction demandée] :", "").strip()
                     last_user, last_assistant = await asyncio.to_thread(conv_storage.get_last_exchange, cid)
-                    if last_user and last_assistant and last_assistant.sql_generated:
+                    fixes_previous_sql = bool(last_user and last_assistant and last_assistant.sql_generated)
+
+                # Replace la question dans la discussion. Pour une correction, c'est la question
+                # corrigée qui est complétée, avec les seuls échanges qui la précèdent.
+                question, context_messages = user_msg, previous_messages
+                if fixes_previous_sql:
+                    question = last_user.content
+                    context_messages = list(
+                        itertools.takewhile(lambda m: m.id != last_user.id, previous_messages)
+                    )
+                context_box: list = []
+                async for update in _run_with_stages(
+                    contextualize_question(question, _conversation_turns(context_messages)),
+                    context_box,
+                    show_stage,
+                ):
+                    yield update
+                question = context_box[0].question
+
+                if is_correction:
+                    if fixes_previous_sql:
                         async for update in _run_with_stages(
                             ask_database_correction_with_metrics(
-                                question=last_user.content,
+                                question=question,
                                 previous_sql=last_assistant.sql_generated,
                                 feedback=feedback_text,
                             ),
@@ -2496,7 +2553,7 @@ def build_app():
                         sql_str, results = query_result.sql, query_result.rows
                         metrics = query_result.metrics
                     else:
-                        async for update in _run_with_stages(ask_database_checked(user_msg), box, show_stage):
+                        async for update in _run_with_stages(ask_database_checked(question), box, show_stage):
                             yield update
                         sql_check = box[0]
                         sql_str, results = sql_check.sql, sql_check.rows
@@ -2504,19 +2561,20 @@ def build_app():
                 else:
                     # Deux requêtes indépendantes (A : structure seule, B : avec valeurs réelles),
                     # comparaison des résultats, arbitrage si désaccord. Lecture seule stricte.
-                    async for update in _run_with_stages(ask_database_checked(user_msg), box, show_stage):
+                    async for update in _run_with_stages(ask_database_checked(question), box, show_stage):
                         yield update
                     sql_check = box[0]
                     sql_str, results = sql_check.sql, sql_check.rows
                     metrics = sql_check.metrics
+                metrics = add_generation_metrics(metrics, context_box[0].usage)
 
                 verification = None
                 try:
                     # Synthèse puis vérification de sa cohérence avec les données brutes.
                     eval_question = (
-                        f"{last_user.content} (précision: {feedback_text})"
-                        if (is_correction and last_user)
-                        else user_msg
+                        f"{question} (précision: {feedback_text})"
+                        if fixes_previous_sql
+                        else question
                     )
                     answer_box: list = []
                     async for update in _run_with_stages(
