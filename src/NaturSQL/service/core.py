@@ -12,13 +12,14 @@ import threading
 import time
 import unicodedata
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Callable
 
 from NaturSQL import config
-from NaturSQL.ollama_client.llm import LLMClient, SQLGenerationResult
+from NaturSQL.ollama_client.llm import ConversationTurn, LLMClient, SQLGenerationResult
+from NaturSQL.ollama_client.ollama_wrapper_iut import OllamaConnectionError
 from NaturSQL.storage.db import (
     DatabaseError,
     QueryPermissionError,
@@ -69,6 +70,7 @@ _SCHEMA_METADATA: tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[st
 _SCHEMA_CACHE_LOCK = threading.RLock()
 
 # Étapes affichées à l'utilisateur pendant la réponse (textes fixes, aucun appel à l'IA).
+STAGE_CONTEXT = "Prise en compte de la discussion"
 STAGE_SQL = "Écriture des requêtes SQL"
 STAGE_ARBITRATE = "Arbitrage entre deux requêtes"
 STAGE_CORRECT = "Correction de la requête SQL"
@@ -361,6 +363,70 @@ def _query_metrics(
         tokens_available=available,
         ollama_total_duration_ms=sum(ollama_durations) if ollama_durations else None,
         ollama_load_duration_ms=sum(load_durations) if load_durations else None,
+    )
+
+
+# Échanges récents transmis au modèle : assez pour suivre le fil, sans saturer sa fenêtre.
+CONTEXT_MAX_TURNS = 5
+
+
+@dataclass(frozen=True, slots=True)
+class ContextualizedQuestion:
+    """Question autonome et coût de sa réécriture (None : aucun appel abouti à l'IA)."""
+
+    question: str
+    usage: SQLGenerationResult | None = None
+
+
+async def contextualize_question(
+    question: str, turns: list[ConversationTurn], llm: LLMClient | None = None
+) -> ContextualizedQuestion:
+    """Complète une question de suivi avec la discussion (« et en TD ? »).
+
+    Tout le pipeline (choix des tables, valeurs réelles, SQL, synthèse, vérification)
+    travaille ensuite sur la question complète. Sans échange précédent, aucun appel à
+    l'IA. Si la réécriture est inutilisable, la question d'origine est conservée ; une
+    panne de connexion est en revanche propagée, car la suite échouerait aussi.
+    """
+    question = question.strip()
+    if not turns:
+        return ContextualizedQuestion(question)
+    _report_stage(STAGE_CONTEXT)
+    try:
+        rewritten, usage = await (llm or LLMClient()).rewrite_question(
+            question, turns[-CONTEXT_MAX_TURNS:]
+        )
+    except OllamaConnectionError:
+        raise
+    except Exception:
+        logger.warning("Question non replacée dans la discussion", exc_info=True)
+        return ContextualizedQuestion(question)
+    return ContextualizedQuestion(rewritten, usage)
+
+
+def add_generation_metrics(
+    metrics: QueryMetrics | None, usage: SQLGenerationResult | None
+) -> QueryMetrics | None:
+    """Ajoute aux métriques d'une réponse le coût de la réécriture de la question."""
+    if metrics is None or usage is None:
+        return metrics
+
+    def add(total: float | None, value: float | None) -> float | None:
+        return total if value is None else (total or 0.0) + value
+
+    return replace(
+        metrics,
+        total_duration_ms=metrics.total_duration_ms + usage.request_duration_ms,
+        llm_duration_ms=metrics.llm_duration_ms + (usage.llm_duration_ms or 0.0),
+        prompt_tokens=metrics.prompt_tokens + usage.prompt_tokens,
+        completion_tokens=metrics.completion_tokens + usage.completion_tokens,
+        total_tokens=metrics.total_tokens + usage.total_tokens,
+        tokens_available=metrics.tokens_available and usage.tokens_available,
+        ollama_total_duration_ms=add(
+            metrics.ollama_total_duration_ms,
+            None if usage.total_duration_ns is None else usage.total_duration_ns / 1_000_000,
+        ),
+        ollama_load_duration_ms=add(metrics.ollama_load_duration_ms, usage.load_duration_ms),
     )
 
 
